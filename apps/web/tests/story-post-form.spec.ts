@@ -114,7 +114,7 @@ async function fillCommonForm(page: Page) {
   await form.getByLabel("Nhóm chính", { exact: true }).selectOption(catalog.categories[0].id);
   await form.getByLabel("Danh mục cụ thể", { exact: true }).selectOption(catalog.categories[1].id);
   await form.getByLabel("Khu vực").selectOption(catalog.areas[0].id);
-  await form.getByLabel("Tòa nhà / địa điểm").selectOption(catalog.buildings[0].id);
+  await form.getByLabel(/Tòa nhà/).selectOption(catalog.buildings[0].id);
   await form.getByLabel("Mô tả nhận dạng").fill("Ví da màu đen có một vết xước nhỏ ở cạnh.");
 }
 

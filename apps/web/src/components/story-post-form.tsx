@@ -1,4 +1,5 @@
 import {
+  CalendarRange,
   Camera,
   Check,
   ChevronRight,
@@ -6,8 +7,11 @@ import {
   ImagePlus,
   LoaderCircle,
   MapPin,
+  Plus,
+  Route,
   ShieldCheck,
   Sparkles,
+  Trash2,
   X
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -48,13 +52,28 @@ interface StoryPostFormProps {
   onSessionReset?: () => void;
 }
 
-interface DraftState {
-  title: string;
-  description: string;
-  lostFoundAt: string;
+export interface TransitStopDraft {
+  tempId: string;
+  areaId: string;
   buildingId: string;
   roomText: string;
   customLocation: string;
+  timeEstimateText: string;
+  startTime: string;
+  endTime: string;
+}
+
+interface DraftState {
+  title: string;
+  description: string;
+  timeMode: "exact" | "range";
+  lostFoundAt: string;
+  lostFoundEndAt: string;
+  locationMode: "single" | "route";
+  buildingId: string;
+  roomText: string;
+  customLocation: string;
+  transitStops: TransitStopDraft[];
   contactInfo: string;
   handoverPointId: string;
   privateDetails: boolean;
@@ -66,13 +85,19 @@ function localDateTimeValue(date = new Date()) {
 }
 
 function newDraft(contactInfo: string): DraftState {
+  const now = new Date();
+  const threeHoursAgo = new Date(now.getTime() - 3 * 3600_000);
   return {
     title: "",
     description: "",
-    lostFoundAt: localDateTimeValue(),
+    timeMode: "exact",
+    lostFoundAt: localDateTimeValue(threeHoursAgo),
+    lostFoundEndAt: localDateTimeValue(now),
+    locationMode: "single",
     buildingId: "",
     roomText: "",
     customLocation: "",
+    transitStops: [],
     contactInfo,
     handoverPointId: "",
     privateDetails: false
@@ -173,8 +198,74 @@ export function StoryPostForm({
     [catalog, areaId]
   );
 
+  const selectedArea = useMemo(
+    () => catalog?.areas.find((item) => item.id === areaId),
+    [catalog, areaId]
+  );
+
+  const subLocationLabel = useMemo(() => {
+    if (!selectedArea) return "Vị trí trực thuộc";
+    const name = selectedArea.name.trim().toLowerCase();
+    if (name.includes("tòa") || name.includes("toa")) return "Tòa nhà";
+    if (name.includes("cổng") || name.includes("cong")) return "Cổng";
+    if (name.includes("xe")) return "Khu nhà xe";
+    if (name.includes("ký túc") || name.includes("ktx") || name.includes("dom")) return "Khối nhà KTX";
+    if (name.includes("thể thao") || name.includes("sân")) return "Sân thể thao";
+    return `Chi tiết ${selectedArea.name}`;
+  }, [selectedArea]);
+
+  const subLocationPlaceholder = useMemo(() => {
+    if (!selectedArea) return "Chọn khu vực trước";
+    const name = selectedArea.name.trim().toLowerCase();
+    if (name.includes("tòa") || name.includes("toa")) return "Chọn tòa nhà (Alpha, Beta...)";
+    if (name.includes("cổng") || name.includes("cong")) return "Chọn cổng (Cổng chính, Cổng phụ...)";
+    if (name.includes("xe")) return "Chọn nhà xe";
+    if (name.includes("ký túc") || name.includes("ktx") || name.includes("dom")) return "Chọn khối nhà KTX";
+    if (name.includes("thể thao") || name.includes("sân")) return "Chọn sân thể thao";
+    return `Chọn ${selectedArea.name.toLowerCase()}`;
+  }, [selectedArea]);
+
   function updateDraft<Key extends keyof DraftState>(key: Key, value: DraftState[Key]) {
     setDraft((current) => ({ ...current, [key]: value }));
+  }
+
+  function addTransitStop() {
+    setDraft((prev) => ({
+      ...prev,
+      transitStops: [
+        ...prev.transitStops,
+        {
+          tempId: Math.random().toString(36).substring(2, 9),
+          areaId: areaId || "",
+          buildingId: "",
+          roomText: "",
+          customLocation: "",
+          timeEstimateText: "",
+          startTime: "",
+          endTime: ""
+        }
+      ]
+    }));
+  }
+
+  function updateTransitStop(index: number, field: keyof TransitStopDraft, value: string) {
+    setDraft((prev) => {
+      const updated = [...prev.transitStops];
+      if (updated[index]) {
+        updated[index] = { ...updated[index], [field]: value };
+        if (field === "areaId") {
+          updated[index].buildingId = "";
+        }
+      }
+      return { ...prev, transitStops: updated };
+    });
+  }
+
+  function removeTransitStop(index: number) {
+    setDraft((prev) => ({
+      ...prev,
+      transitStops: prev.transitStops.filter((_, i) => i !== index)
+    }));
   }
 
   function resetDraft() {
@@ -297,14 +388,23 @@ export function StoryPostForm({
       setError("Vui lòng chọn nhóm chính và danh mục cụ thể.");
       return;
     }
-    if (!areaId && !draft.customLocation.trim() && !(type === "FOUND" && draft.handoverPointId)) {
-      setError("Vui lòng chọn khu vực, điểm bàn giao hoặc nhập vị trí khác.");
+    const isRoute = type === "LOST" && draft.locationMode === "route" && draft.transitStops.length > 0;
+    const isTimeRange = type === "LOST" && draft.timeMode === "range";
+
+    if (!isRoute && !areaId && !draft.customLocation.trim() && !(type === "FOUND" && draft.handoverPointId)) {
+      setError("Vui lòng chọn khu vực, điểm bàn giao, nhập vị trí khác hoặc thêm địa điểm trong lộ trình.");
+      return;
+    }
+
+    if (isTimeRange && draft.lostFoundEndAt && new Date(draft.lostFoundEndAt).getTime() < new Date(draft.lostFoundAt).getTime()) {
+      setError("Thời điểm kết thúc phải sau hoặc bằng thời điểm bắt đầu.");
       return;
     }
 
     setSubmitting(true);
     onPostSubmitStart?.();
     try {
+      const firstStop = draft.transitStops[0];
       const post = await api.createPost({
         type,
         title: draft.title,
@@ -312,12 +412,20 @@ export function StoryPostForm({
         categoryId,
         illustrationId: type === "LOST" ? illustrationId ?? undefined : undefined,
         illustrationDraftId: type === "LOST" ? illustrationDraftId ?? undefined : undefined,
-        areaId: areaId || null,
-        buildingId: draft.buildingId || null,
-        roomText: draft.roomText || null,
-        customLocation: draft.customLocation || null,
+        areaId: isRoute ? (firstStop?.areaId || null) : (areaId || null),
+        buildingId: isRoute ? (firstStop?.buildingId || null) : (draft.buildingId || null),
+        roomText: isRoute ? (firstStop?.roomText || null) : (draft.roomText || null),
+        customLocation: isRoute ? (firstStop?.customLocation || null) : (draft.customLocation || null),
+        transitLocations: isRoute ? draft.transitStops.map((s) => ({
+          areaId: s.areaId || null,
+          buildingId: s.buildingId || null,
+          roomText: s.roomText || null,
+          customLocation: s.customLocation || null,
+          timeEstimateText: (s.startTime && s.endTime ? `${s.startTime} - ${s.endTime}` : s.startTime || s.endTime || s.timeEstimateText) || null
+        })) : undefined,
         contactInfo: draft.contactInfo,
         lostFoundAt: new Date(draft.lostFoundAt).toISOString(),
+        lostFoundEndAt: isTimeRange && draft.lostFoundEndAt ? new Date(draft.lostFoundEndAt).toISOString() : null,
         handoverPointId: type === "FOUND" ? draft.handoverPointId || null : null,
         visibilityMode: type === "FOUND" && draft.privateDetails ? "PRIVATE_DETAILS" : "PUBLIC",
         analysisSignals: analysis && typeof analysis.confidence === "number" && !illustrationId ? {
@@ -492,45 +600,280 @@ export function StoryPostForm({
           {categoryOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </div>
-      <label className="story-field">
-        <span>Thời điểm {type === "LOST" ? "phát hiện bị mất" : "nhặt được"}</span>
-        <div className="story-field__control">
-          <input type="datetime-local" required max={localDateTimeValue()} value={draft.lostFoundAt} onChange={(event) => updateDraft("lostFoundAt", event.target.value)} />
-          <span className="story-field__icon"><Clock3 /></span>
+      {type === "LOST" && (
+        <div className="story-field story-field--wide">
+          <span>Hình thức khai báo thời gian</span>
+          <div className="story-mode-toggle" role="group" aria-label="Hình thức khai báo thời gian">
+            <button
+              type="button"
+              className={`story-mode-toggle__btn ${draft.timeMode === "exact" ? "is-active" : ""}`}
+              onClick={() => updateDraft("timeMode", "exact")}
+            >
+              <Clock3 size={16} /> Mốc thời gian cụ thể
+            </button>
+            <button
+              type="button"
+              className={`story-mode-toggle__btn ${draft.timeMode === "range" ? "is-active" : ""}`}
+              onClick={() => updateDraft("timeMode", "range")}
+            >
+              <CalendarRange size={16} /> Khoảng thời gian nghi ngờ (khi không nhớ rõ)
+            </button>
+          </div>
         </div>
-      </label>
-      <label className="story-field">
-        <span>Khu vực</span>
-        <div className="story-field__control">
-          <select value={areaId} onChange={(event) => { setAreaId(event.target.value); updateDraft("buildingId", ""); }} disabled={!catalog}>
-            <option value="">Chọn khu vực</option>
-            {catalog?.areas.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      )}
+
+      {type === "LOST" && draft.timeMode === "range" ? (
+        <>
+          <label className="story-field">
+            <span>Từ thời điểm</span>
+            <div className="story-field__control">
+              <input type="datetime-local" required max={draft.lostFoundEndAt || localDateTimeValue()} value={draft.lostFoundAt} onChange={(event) => updateDraft("lostFoundAt", event.target.value)} />
+              <span className="story-field__icon"><Clock3 /></span>
+            </div>
+          </label>
+          <label className="story-field">
+            <span>Đến thời điểm</span>
+            <div className="story-field__control">
+              <input type="datetime-local" required min={draft.lostFoundAt} max={localDateTimeValue()} value={draft.lostFoundEndAt} onChange={(event) => updateDraft("lostFoundEndAt", event.target.value)} />
+              <span className="story-field__icon"><Clock3 /></span>
+            </div>
+          </label>
+        </>
+      ) : (
+        <label className={`story-field ${type === "LOST" ? "story-field--wide" : ""}`}>
+          <span>Thời điểm {type === "LOST" ? "phát hiện bị mất" : "nhặt được"}</span>
+          <div className="story-field__control">
+            <input type="datetime-local" required max={localDateTimeValue()} value={draft.lostFoundAt} onChange={(event) => updateDraft("lostFoundAt", event.target.value)} />
+            <span className="story-field__icon"><Clock3 /></span>
+          </div>
+        </label>
+      )}
+
+      {type === "FOUND" && (
+        <label className="story-field">
+          <span>Điểm bàn giao (nếu đã gửi)</span>
+          <select value={draft.handoverPointId} onChange={(event) => updateDraft("handoverPointId", event.target.value)}>
+            <option value="">Tôi đang giữ tại vị trí trên</option>
+            {catalog?.handoverPoints.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.address}</option>)}
           </select>
-          <span className="story-field__icon"><MapPin /></span>
+        </label>
+      )}
+
+      {type === "LOST" && (
+        <div className="story-field story-field--wide">
+          <span>Hình thức khai báo địa điểm</span>
+          <div className="story-mode-toggle" role="group" aria-label="Hình thức khai báo địa điểm">
+            <button
+              type="button"
+              className={`story-mode-toggle__btn ${draft.locationMode === "single" ? "is-active" : ""}`}
+              onClick={() => updateDraft("locationMode", "single")}
+            >
+              <MapPin size={16} /> Một địa điểm duy nhất
+            </button>
+            <button
+              type="button"
+              className={`story-mode-toggle__btn ${draft.locationMode === "route" ? "is-active" : ""}`}
+              onClick={() => {
+                updateDraft("locationMode", "route");
+                if (draft.transitStops.length === 0) {
+                  addTransitStop();
+                }
+              }}
+            >
+              <Route size={16} /> Lộ trình di chuyển (nhiều địa điểm nghi ngờ)
+            </button>
+          </div>
         </div>
-      </label>
-      <label className="story-field">
-        <span>Tòa nhà / địa điểm</span>
-        <select value={draft.buildingId} onChange={(event) => updateDraft("buildingId", event.target.value)} disabled={!areaId}>
-          <option value="">Chọn địa điểm cụ thể</option>
-          {buildingOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-      </label>
-      <label className="story-field">
-        <span>Phòng / vị trí chi tiết</span>
-        <input value={draft.roomText} onChange={(event) => updateDraft("roomText", event.target.value)} maxLength={100} placeholder="Ví dụ: Phòng 315, ghế gần cửa" />
-      </label>
-      <label className="story-field">
-        <span>Vị trí khác</span>
-        <input value={draft.customLocation} onChange={(event) => updateDraft("customLocation", event.target.value)} maxLength={255} placeholder="Mô tả nếu không có trong danh sách" />
-      </label>
-      {type === "FOUND" && <label className="story-field story-field--wide">
-        <span>Điểm bàn giao (nếu đã gửi)</span>
-        <select value={draft.handoverPointId} onChange={(event) => updateDraft("handoverPointId", event.target.value)}>
-          <option value="">Tôi đang giữ tại vị trí trên</option>
-          {catalog?.handoverPoints.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.address}</option>)}
-        </select>
-      </label>}
+      )}
+
+      {type === "LOST" && draft.locationMode === "route" ? (
+        <div className="story-field story-field--wide">
+          <div className="story-route-container">
+            <div className="story-route-header">
+              <div>
+                <div className="story-route-title">
+                  <Route size={16} /> Các địa điểm đã đi qua ({draft.transitStops.length} chặng)
+                </div>
+                <p className="story-route-desc">
+                  Hệ thống và AI sẽ so khớp với tất cả các địa điểm bạn đã đi qua (ví dụ: Tòa A P.312, P.311, Căn tin...)
+                </p>
+              </div>
+              <button
+                type="button"
+                className="story-route-add-btn"
+                onClick={addTransitStop}
+              >
+                <Plus size={15} /> Thêm chặng
+              </button>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              {draft.transitStops.map((stop, index) => {
+                const stopBuildings = catalog?.buildings.filter((b) => b.areaId === stop.areaId) || [];
+                const prevStopEndTime = index > 0
+                  ? (draft.transitStops[index - 1].endTime || draft.transitStops[index - 1].startTime || "")
+                  : "";
+                return (
+                  <div key={stop.tempId} className="story-route-stop">
+                    <div className="story-route-stop__head">
+                      <span className="story-route-stop__badge">
+                        Chặng {index + 1}
+                      </span>
+                      {draft.transitStops.length > 1 && (
+                        <button
+                          type="button"
+                          className="story-route-stop__delete"
+                          onClick={() => removeTransitStop(index)}
+                          title="Xóa chặng này"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="story-route-stop__fields">
+                      <select
+                        value={stop.areaId}
+                        onChange={(e) => updateTransitStop(index, "areaId", e.target.value)}
+                      >
+                        <option value="">Chọn khu vực</option>
+                        {catalog?.areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                      </select>
+                      {(!stop.areaId || stopBuildings.length > 0) && (
+                        <select
+                          value={stop.buildingId}
+                          onChange={(e) => updateTransitStop(index, "buildingId", e.target.value)}
+                          disabled={!stop.areaId}
+                        >
+                          <option value="">
+                            {(() => {
+                              const area = catalog?.areas.find((a) => a.id === stop.areaId);
+                              if (!area) return "Chọn khu vực trước";
+                              const name = area.name.trim().toLowerCase();
+                              if (name.includes("tòa") || name.includes("toa")) return "Chọn tòa nhà";
+                              if (name.includes("cổng") || name.includes("cong")) return "Chọn cổng";
+                              if (name.includes("xe")) return "Chọn nhà xe";
+                              if (name.includes("ký túc") || name.includes("ktx") || name.includes("dom")) return "Chọn khối KTX";
+                              if (name.includes("thể thao") || name.includes("sân")) return "Chọn sân thể thao";
+                              return `Chọn ${area.name.toLowerCase()}`;
+                            })()}
+                          </option>
+                          {stopBuildings.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                        </select>
+                      )}
+                      <input
+                        type="text"
+                        placeholder="Phòng / vị trí (vd: P.312)"
+                        value={stop.roomText}
+                        onChange={(e) => updateTransitStop(index, "roomText", e.target.value)}
+                        maxLength={100}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Hoặc vị trí khác (vd: Căn tin)"
+                        value={stop.customLocation}
+                        onChange={(e) => updateTransitStop(index, "customLocation", e.target.value)}
+                        maxLength={255}
+                      />
+                    </div>
+
+                    <div className="story-route-stop__time-row">
+                      <span className="story-route-stop__time-title">
+                        <Clock3 size={15} /> Khung giờ có mặt:
+                      </span>
+                      <div className="story-route-stop__time-range">
+                        <div className="story-route-stop__time-cell" title="Giờ bắt đầu có mặt tại chặng này">
+                          <label htmlFor={`stop-${stop.tempId}-start`} className="story-route-stop__time-label">Từ</label>
+                          <input
+                            id={`stop-${stop.tempId}-start`}
+                            type="time"
+                            value={stop.startTime || ""}
+                            min={prevStopEndTime || undefined}
+                            max={stop.endTime || undefined}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              let end = stop.endTime || "";
+                              if (end && val && end < val) {
+                                end = "";
+                              }
+                              setDraft((prev) => {
+                                const updated = [...prev.transitStops];
+                                if (updated[index]) {
+                                  updated[index] = {
+                                    ...updated[index],
+                                    startTime: val,
+                                    endTime: end,
+                                    timeEstimateText: val && end ? `${val} - ${end}` : val || end
+                                  };
+                                }
+                                return { ...prev, transitStops: updated };
+                              });
+                            }}
+                          />
+                        </div>
+                        <span className="story-route-stop__time-arrow">→</span>
+                        <div className="story-route-stop__time-cell" title="Giờ rời khỏi chặng này (sau giờ bắt đầu)">
+                          <label htmlFor={`stop-${stop.tempId}-end`} className="story-route-stop__time-label">Đến</label>
+                          <input
+                            id={`stop-${stop.tempId}-end`}
+                            type="time"
+                            value={stop.endTime || ""}
+                            min={stop.startTime || prevStopEndTime || undefined}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const start = stop.startTime || "";
+                              setDraft((prev) => {
+                                const updated = [...prev.transitStops];
+                                if (updated[index]) {
+                                  updated[index] = {
+                                    ...updated[index],
+                                    endTime: val,
+                                    timeEstimateText: start && val ? `${start} - ${val}` : start || val
+                                  };
+                                }
+                                return { ...prev, transitStops: updated };
+                              });
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          <label className="story-field">
+            <span>Khu vực</span>
+            <div className="story-field__control">
+              <select value={areaId} onChange={(event) => { setAreaId(event.target.value); updateDraft("buildingId", ""); }} disabled={!catalog}>
+                <option value="">Chọn khu vực</option>
+                {catalog?.areas.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+              <span className="story-field__icon"><MapPin /></span>
+            </div>
+          </label>
+          {(!areaId || buildingOptions.length > 0) && (
+            <label className="story-field">
+              <span>{subLocationLabel}</span>
+              <select value={draft.buildingId} onChange={(event) => updateDraft("buildingId", event.target.value)} disabled={!areaId}>
+                <option value="">{subLocationPlaceholder}</option>
+                {buildingOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+          )}
+          <label className="story-field">
+            <span>Phòng / vị trí chi tiết</span>
+            <input value={draft.roomText} onChange={(event) => updateDraft("roomText", event.target.value)} maxLength={100} placeholder="Ví dụ: Phòng 315, ghế gần cửa" />
+          </label>
+          <label className={`story-field ${areaId && buildingOptions.length === 0 ? "story-field--wide" : ""}`}>
+            <span>Vị trí khác</span>
+            <input value={draft.customLocation} onChange={(event) => updateDraft("customLocation", event.target.value)} maxLength={255} placeholder="Mô tả nếu không có trong danh sách" />
+          </label>
+        </>
+      )}
       <label className="story-field story-field--wide">
         <span>Mô tả nhận dạng</span>
         <textarea value={draft.description} onChange={(event) => updateDraft("description", event.target.value)} required minLength={10} maxLength={5000} rows={4} placeholder="Màu sắc, chất liệu, phụ kiện đi kèm và dấu hiệu dễ nhận biết..." />

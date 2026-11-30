@@ -68,6 +68,16 @@ function serializePost(post: PostRecord, viewer?: AccessTokenPayload) {
     },
     contactInfo: seesPrivate ? post.contactInfo : null,
     lostFoundAt: post.lostFoundAt,
+    lostFoundEndAt: post.lostFoundEndAt ?? null,
+    transitLocations: (post.transitLocations ?? []).map((loc) => ({
+      id: loc.id,
+      area: loc.areaId ? { id: loc.areaId, name: loc.areaName ?? null } : null,
+      building: hidesPrivateDetails || !loc.buildingId ? null : { id: loc.buildingId, name: loc.buildingName ?? null },
+      roomText: hidesPrivateDetails ? null : loc.roomText,
+      customLocation: hidesPrivateDetails ? null : loc.customLocation,
+      timeEstimateText: loc.timeEstimateText ?? null,
+      sortOrder: loc.sortOrder
+    })),
     expiresAt: post.expiresAt,
     resolvedAt: post.resolvedAt,
     viewCount: post.viewCount,
@@ -97,7 +107,14 @@ function mergeForValidation(current: PostRecord, input: UpdatePostInput) {
     buildingId: input.buildingId !== undefined ? input.buildingId : current.buildingId,
     customLocation: input.customLocation !== undefined ? input.customLocation : current.customLocation,
     handoverPointId: input.handoverPointId !== undefined ? input.handoverPointId : current.handoverPointId,
-    visibilityMode: input.visibilityMode ?? current.visibilityMode
+    visibilityMode: input.visibilityMode ?? current.visibilityMode,
+    transitLocations: input.transitLocations !== undefined ? input.transitLocations : (current.transitLocations ?? []).map((t) => ({
+      areaId: t.areaId,
+      buildingId: t.buildingId,
+      roomText: t.roomText,
+      customLocation: t.customLocation,
+      timeEstimateText: t.timeEstimateText
+    }))
   };
 }
 
@@ -124,6 +141,13 @@ export function createPostUseCases(options: PostDependencies) {
     customLocation?: string | null;
     handoverPointId?: string | null;
     visibilityMode?: VisibilityMode;
+    transitLocations?: Array<{
+      areaId?: string | null;
+      buildingId?: string | null;
+      roomText?: string | null;
+      customLocation?: string | null;
+      timeEstimateText?: string | null;
+    }> | null;
   }) {
     if (!input.categoryId || !await postRepository.findActiveCategory(input.categoryId)) {
       throw new AppError("invalid_input", "Vui lòng chọn danh mục cụ thể thuộc một nhóm chính đang hoạt động");
@@ -140,12 +164,27 @@ export function createPostUseCases(options: PostDependencies) {
       if (building.areaId !== input.areaId) throw new AppError("invalid_input", "Địa điểm không thuộc khu vực đã chọn");
     }
 
+    if (input.transitLocations && input.transitLocations.length > 0) {
+      for (const loc of input.transitLocations) {
+        if (loc.areaId && !await postRepository.findActiveArea(loc.areaId)) {
+          throw new AppError("invalid_input", "Khu vực trong lộ trình không hợp lệ hoặc đã bị tắt");
+        }
+        if (loc.buildingId) {
+          if (!loc.areaId) throw new AppError("invalid_input", "Địa điểm trong lộ trình phải thuộc một khu vực");
+          const building = await postRepository.findActiveBuilding(loc.buildingId);
+          if (!building) throw new AppError("invalid_input", "Địa điểm trong lộ trình không hợp lệ hoặc đã bị tắt");
+          if (building.areaId !== loc.areaId) throw new AppError("invalid_input", "Địa điểm trong lộ trình không thuộc khu vực đã chọn");
+        }
+      }
+    }
+
     if (input.handoverPointId && !await postRepository.findActiveHandoverPoint(input.handoverPointId)) {
       throw new AppError("invalid_input", "Điểm bàn giao không hợp lệ hoặc đã bị tắt");
     }
 
-    const hasLocation = Boolean(input.areaId || input.customLocation || input.handoverPointId);
-    if (!hasLocation) throw new AppError("invalid_input", "Cần có khu vực, vị trí tùy chỉnh hoặc điểm bàn giao");
+    const hasTransit = Boolean(input.transitLocations && input.transitLocations.length > 0);
+    const hasLocation = Boolean(input.areaId || input.customLocation || input.handoverPointId || hasTransit);
+    if (!hasLocation) throw new AppError("invalid_input", "Cần có khu vực, vị trí tùy chỉnh, điểm bàn giao hoặc danh sách địa điểm đi qua");
     if (input.type === "LOST" && input.handoverPointId) throw new AppError("invalid_input", "Bài đăng báo mất không sử dụng điểm bàn giao");
     if (input.type === "LOST" && input.visibilityMode === "PRIVATE_DETAILS") throw new AppError("invalid_input", "PRIVATE_DETAILS chi ap dung cho FOUND post");
     if (input.type === "FOUND" && !input.handoverPointId && !input.areaId && !input.customLocation) {
@@ -340,10 +379,22 @@ export function createPostUseCases(options: PostDependencies) {
           customLocation: input.customLocation ?? null,
           contactInfo: input.contactInfo,
           lostFoundAt: input.lostFoundAt,
+          lostFoundEndAt: input.lostFoundEndAt ?? null,
           handoverPointId: input.handoverPointId ?? null,
           expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
           imageEmbedding: input.imageEmbedding ?? input.analysisSignals?.imageEmbedding ?? null
         }, connection);
+        if (input.transitLocations && input.transitLocations.length > 0 && postRepository.replaceTransitLocations) {
+          await postRepository.replaceTransitLocations(postId, input.transitLocations.map((t, idx) => ({
+            id: id(),
+            areaId: t.areaId ?? null,
+            buildingId: t.buildingId ?? null,
+            roomText: t.roomText ?? null,
+            customLocation: t.customLocation ?? null,
+            timeEstimateText: t.timeEstimateText ?? null,
+            sortOrder: idx
+          })), connection);
+        }
         if (input.illustrationId) {
           await options.illustrations!.attach(ownerId, input.illustrationId, postId, input, connection);
         } else if (input.illustrationDraftId) {
@@ -382,11 +433,23 @@ export function createPostUseCases(options: PostDependencies) {
           customLocation: input.customLocation,
           contactInfo: input.contactInfo,
           lostFoundAt: input.lostFoundAt,
+          lostFoundEndAt: input.lostFoundEndAt,
           handoverPointId: input.handoverPointId,
           visibilityMode: input.visibilityMode,
           status: input.status as PostStatus | undefined,
           resolvedAt: input.status === "RESOLVED" ? new Date() : input.status ? null : undefined
         }, connection);
+        if (input.transitLocations !== undefined && postRepository.replaceTransitLocations) {
+          await postRepository.replaceTransitLocations(postId, input.transitLocations.map((t, idx) => ({
+            id: id(),
+            areaId: t.areaId ?? null,
+            buildingId: t.buildingId ?? null,
+            roomText: t.roomText ?? null,
+            customLocation: t.customLocation ?? null,
+            timeEstimateText: t.timeEstimateText ?? null,
+            sortOrder: idx
+          })), connection);
+        }
         const refreshed = await postRepository.findOwnedById(postId, ownerId, connection);
         if (!refreshed) throw new AppError("internal", "Không thể cập nhật bài đăng");
         return refreshed;

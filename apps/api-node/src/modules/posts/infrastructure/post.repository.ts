@@ -1,6 +1,6 @@
-import type { MediaKind, PostMediaRecord, PostRecord, PostRepository, PostStatus, PostType, StoredMediaRecord, VisibilityMode } from "../application/post.repository.port.js";
+import type { MediaKind, PostMediaRecord, PostRecord, PostRepository, PostStatus, PostTransitLocationRecord, PostType, StoredMediaRecord, VisibilityMode } from "../application/post.repository.port.js";
 
-export type { MediaKind, PostMediaRecord, PostRecord, PostRepository, PostStatus, PostType, StoredMediaRecord, VisibilityMode } from "../application/post.repository.port.js";
+export type { MediaKind, PostMediaRecord, PostRecord, PostRepository, PostStatus, PostTransitLocationRecord, PostType, StoredMediaRecord, VisibilityMode } from "../application/post.repository.port.js";
 
 import type { TransactionContext } from "../../../shared/application/transaction.js";
 
@@ -45,6 +45,7 @@ interface PostRow extends RowDataPacket {
   custom_location: string | null;
   contact_info: string | null;
   lost_found_at: Date | string | null;
+  lost_found_end_at: Date | string | null;
   handover_point_id: string | null;
   handover_point_name: string | null;
   handover_point_address: string | null;
@@ -99,11 +100,25 @@ interface CatalogRow extends RowDataPacket {
   opening_hours?: string | null;
 }
 
+interface TransitRow extends RowDataPacket {
+  id: string;
+  post_id: string;
+  area_id: string | null;
+  area_name?: string | null;
+  building_id: string | null;
+  building_name?: string | null;
+  room_text: string | null;
+  custom_location: string | null;
+  time_estimate_text: string | null;
+  sort_order: number;
+  created_at: Date | string;
+}
+
 const postSelect = `SELECT
   p.id, p.user_id, u.full_name AS owner_name, p.type, p.status, p.visibility_mode,
   p.title, p.description, p.category_id, c.name AS category_name, c.icon AS category_icon,
   p.area_id, a.name AS area_name, p.building_id, b.name AS building_name,
-  p.room_text, p.custom_location, p.contact_info, p.lost_found_at,
+  p.room_text, p.custom_location, p.contact_info, p.lost_found_at, p.lost_found_end_at,
   p.handover_point_id, hp.name AS handover_point_name, hp.address AS handover_point_address,
   p.expires_at, p.resolved_at, p.view_count, p.created_at, p.updated_at, p.deleted_at
 FROM posts p
@@ -141,7 +156,7 @@ function mapMedia(row: MediaRow): PostMediaRecord {
   };
 }
 
-function mapPost(row: PostRow, media: PostMediaRecord[] = []): PostRecord {
+function mapPost(row: PostRow, media: PostMediaRecord[] = [], transitLocations: PostTransitLocationRecord[] = []): PostRecord {
   return {
     id: row.id,
     userId: row.user_id,
@@ -162,6 +177,7 @@ function mapPost(row: PostRow, media: PostMediaRecord[] = []): PostRecord {
     customLocation: row.custom_location,
     contactInfo: row.contact_info,
     lostFoundAt: toIso(row.lost_found_at),
+    lostFoundEndAt: toIso(row.lost_found_end_at),
     handoverPointId: row.handover_point_id,
     handoverPointName: row.handover_point_name,
     handoverPointAddress: row.handover_point_address,
@@ -171,7 +187,8 @@ function mapPost(row: PostRow, media: PostMediaRecord[] = []): PostRecord {
     createdAt: toIso(row.created_at)!,
     updatedAt: toIso(row.updated_at)!,
     deletedAt: toIso(row.deleted_at),
-    media
+    media,
+    transitLocations
   };
 }
 
@@ -275,6 +292,40 @@ export function createPostRepository(pool: SqlExecutor) {
     return byPost;
   }
 
+  async function loadTransitLocations(postIds: string[], queryable: Queryable = pool) {
+    if (!postIds.length) return new Map<string, PostTransitLocationRecord[]>();
+    const placeholders = postIds.map(() => "?").join(", ");
+    const [rows] = await sqlExecutor(queryable).execute<TransitRow[]>(
+      `SELECT t.id, t.post_id, t.area_id, a.name AS area_name, t.building_id, b.name AS building_name,
+              t.room_text, t.custom_location, t.time_estimate_text, t.sort_order, t.created_at
+       FROM post_transit_locations t
+       LEFT JOIN campus_areas a ON a.id = t.area_id
+       LEFT JOIN campus_buildings b ON b.id = t.building_id
+       WHERE t.post_id IN (${placeholders})
+       ORDER BY t.post_id, t.sort_order, t.created_at`,
+      postIds
+    );
+
+    const byPost = new Map<string, PostTransitLocationRecord[]>();
+    for (const row of rows) {
+      const loc: PostTransitLocationRecord = {
+        id: row.id,
+        postId: row.post_id,
+        areaId: row.area_id,
+        areaName: row.area_name ?? null,
+        buildingId: row.building_id,
+        buildingName: row.building_name ?? null,
+        roomText: row.room_text,
+        customLocation: row.custom_location,
+        timeEstimateText: row.time_estimate_text,
+        sortOrder: Number(row.sort_order),
+        createdAt: toIso(row.created_at)!
+      };
+      byPost.set(loc.postId, [...(byPost.get(loc.postId) ?? []), loc]);
+    }
+    return byPost;
+  }
+
   async function listPosts(filters: ListPostsQuery | ListOwnPostsQuery, ownerId?: string, scope?: PostReadScope) {
     const { sql, values } = buildListWhere(filters, ownerId, scope);
     const limit = filters.pageSize;
@@ -285,12 +336,15 @@ export function createPostRepository(pool: SqlExecutor) {
       values
     );
 
-    const mediaByPost = await loadMedia(rows.map((row) => row.id));
+    const [mediaByPost, transitByPost] = await Promise.all([
+      loadMedia(rows.map((row) => row.id)),
+      loadTransitLocations(rows.map((row) => row.id))
+    ]);
     return {
       total: Number(countRows[0]?.total ?? 0),
       page: filters.page,
       pageSize: filters.pageSize,
-      items: rows.map((row) => mapPost(row, mediaByPost.get(row.id) ?? []))
+      items: rows.map((row) => mapPost(row, mediaByPost.get(row.id) ?? [], transitByPost.get(row.id) ?? []))
     };
   }
 
@@ -298,8 +352,11 @@ export function createPostRepository(pool: SqlExecutor) {
     const [rows] = await sqlExecutor(queryable).execute<PostRow[]>(`${postSelect} WHERE ${where} LIMIT 1${lock ? " FOR UPDATE" : ""}`, values);
     const row = rows[0];
     if (!row) return null;
-    const mediaByPost = await loadMedia([row.id], queryable);
-    return mapPost(row, mediaByPost.get(row.id) ?? []);
+    const [mediaByPost, transitByPost] = await Promise.all([
+      loadMedia([row.id], queryable),
+      loadTransitLocations([row.id], queryable)
+    ]);
+    return mapPost(row, mediaByPost.get(row.id) ?? [], transitByPost.get(row.id) ?? []);
   }
 
   const postRepository = {
@@ -349,10 +406,13 @@ export function createPostRepository(pool: SqlExecutor) {
          AND p.status <> 'HIDDEN'`,
         uniqueIds
       );
-      const mediaByPost = await loadMedia(rows.map((row) => row.id));
+      const [mediaByPost, transitByPost] = await Promise.all([
+        loadMedia(rows.map((row) => row.id)),
+        loadTransitLocations(rows.map((row) => row.id))
+      ]);
       const order = new Map(uniqueIds.map((postId, index) => [postId, index]));
       return rows
-        .map((row) => mapPost(row, mediaByPost.get(row.id) ?? []))
+        .map((row) => mapPost(row, mediaByPost.get(row.id) ?? [], transitByPost.get(row.id) ?? []))
         .sort((left, right) => (order.get(left.id) ?? 0) - (order.get(right.id) ?? 0));
     },
 
@@ -380,6 +440,7 @@ export function createPostRepository(pool: SqlExecutor) {
       customLocation?: string | null;
       contactInfo: string;
       lostFoundAt: Date;
+      lostFoundEndAt?: Date | null;
       handoverPointId?: string | null;
       expiresAt: Date;
       imageEmbedding?: number[] | null;
@@ -388,14 +449,14 @@ export function createPostRepository(pool: SqlExecutor) {
         `INSERT INTO posts (
         id, user_id, type, visibility_mode, status, title, title_normalized,
         description, description_normalized, category_id, area_id, building_id,
-        room_text, custom_location, contact_info, lost_found_at, handover_point_id, expires_at,
+        room_text, custom_location, contact_info, lost_found_at, lost_found_end_at, handover_point_id, expires_at,
         image_embedding
-      ) VALUES (?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           input.id, input.userId, input.type, input.visibilityMode, input.title, input.titleNormalized,
           input.description, input.descriptionNormalized, input.categoryId, input.areaId ?? null,
           input.buildingId ?? null, input.roomText ?? null, input.customLocation ?? null,
-          input.contactInfo, input.lostFoundAt, input.handoverPointId ?? null, input.expiresAt,
+          input.contactInfo, input.lostFoundAt, input.lostFoundEndAt ?? null, input.handoverPointId ?? null, input.expiresAt,
           input.imageEmbedding ? JSON.stringify(input.imageEmbedding) : null
         ]
       );
@@ -413,6 +474,7 @@ export function createPostRepository(pool: SqlExecutor) {
       customLocation?: string | null;
       contactInfo?: string;
       lostFoundAt?: Date;
+      lostFoundEndAt?: Date | null;
       handoverPointId?: string | null;
       visibilityMode?: VisibilityMode;
       status?: PostStatus;
@@ -431,12 +493,38 @@ export function createPostRepository(pool: SqlExecutor) {
       if (input.customLocation !== undefined) { fields.push("custom_location = ?"); values.push(input.customLocation); }
       if (input.contactInfo !== undefined) { fields.push("contact_info = ?"); values.push(input.contactInfo); }
       if (input.lostFoundAt !== undefined) { fields.push("lost_found_at = ?"); values.push(input.lostFoundAt); }
+      if (input.lostFoundEndAt !== undefined) { fields.push("lost_found_end_at = ?"); values.push(input.lostFoundEndAt); }
       if (input.handoverPointId !== undefined) { fields.push("handover_point_id = ?"); values.push(input.handoverPointId); }
       if (input.visibilityMode !== undefined) { fields.push("visibility_mode = ?"); values.push(input.visibilityMode); }
       if (input.status !== undefined) { fields.push("status = ?"); values.push(input.status); }
       if (input.resolvedAt !== undefined) { fields.push("resolved_at = ?"); values.push(input.resolvedAt); }
       if (!fields.length) return;
       await sqlExecutor(queryable).execute(`UPDATE posts SET ${fields.join(", ")} WHERE id = ?`, [...values, postId]);
+    },
+
+    async replaceTransitLocations(postId: string, locations: Array<{
+      id: string;
+      areaId?: string | null;
+      buildingId?: string | null;
+      roomText?: string | null;
+      customLocation?: string | null;
+      timeEstimateText?: string | null;
+      sortOrder: number;
+    }>, queryable: Queryable = pool) {
+      await sqlExecutor(queryable).execute("DELETE FROM post_transit_locations WHERE post_id = ?", [postId]);
+      if (!locations.length) return;
+      for (const loc of locations) {
+        await sqlExecutor(queryable).execute(
+          `INSERT INTO post_transit_locations (
+             id, post_id, area_id, building_id, room_text, custom_location, time_estimate_text, sort_order
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            loc.id, postId, loc.areaId ?? null, loc.buildingId ?? null,
+            loc.roomText ?? null, loc.customLocation ?? null, loc.timeEstimateText ?? null,
+            loc.sortOrder
+          ]
+        );
+      }
     },
 
     async lockOwnedPostForDeletion(postId: string, ownerId: string, queryable: Queryable) {
