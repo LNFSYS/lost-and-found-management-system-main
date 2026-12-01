@@ -108,7 +108,7 @@ export const env = {
     timeoutMs: number("GEMINI_TIMEOUT_MS", 30_000)
   },
   imageModeration: {
-    enabled: bool("IMAGE_MODERATION_ENABLED", false),
+    enabled: bool("IMAGE_MODERATION_ENABLED", Boolean(process.env.DEEPSEEK_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim())),
     timeoutMs: boundedNumber("IMAGE_MODERATION_TIMEOUT_MS", 60_000, 1_000, 120_000)
   },
   deepseek: {

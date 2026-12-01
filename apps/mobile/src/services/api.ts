@@ -868,6 +868,12 @@ api.interceptors.response.use(
     return response;
   },
   async (error: AxiosError) => {
+    const responseData = error.response?.data as { code?: unknown } | undefined;
+    if (error.response?.status === 403 && responseData?.code === "ACCOUNT_BANNED") {
+      await Promise.all([tokenStorage.clear(), cachedUserStorage.clear()]).catch(() => undefined);
+      notifyAuthExpired();
+      return Promise.reject(error);
+    }
     const request = error.config as RetryableRequest | undefined;
     if (error.response?.status !== 401 || !request || isAuthEndpoint(request.url)) return Promise.reject(error);
     if (request._authRetry) {
@@ -1023,6 +1029,18 @@ export function isNetworkError(error: unknown): error is AxiosError {
   return isAxiosError(error) && !error.response && error.code !== "ERR_CANCELED";
 }
 
+export function getApiErrorCode(error: unknown): string | undefined {
+  if (isAxiosError(error)) {
+    const code = (error.response?.data as { code?: unknown } | undefined)?.code;
+    if (typeof code === "string" && code.trim()) return code;
+  }
+  return undefined;
+}
+
+export function getApiErrorStatus(error: unknown): number | undefined {
+  return isAxiosError(error) ? error.response?.status : undefined;
+}
+
 export function getApiErrorMessage(error: unknown) {
   if (isAxiosError(error)) {
     const message = (error.response?.data as { message?: unknown } | undefined)?.message;
@@ -1068,11 +1086,19 @@ export const postService = {
     }).then((res) => res.data),
   createPost: (payload: CreatePostPayload): Promise<PostSummary> =>
     api.post<PostSummary>("/posts", payload).then((res) => res.data),
+  submitPostWithMedia: async (payload: CreatePostPayload, files: MobileImageFile[]): Promise<PostSummary> => {
+    const formData = new FormData();
+    formData.append("payload", JSON.stringify(payload));
+    for (const file of files) {
+      await appendFileToFormData(formData, "files", file);
+    }
+    return api.post<PostSummary>("/posts/submit", formData).then((res) => res.data);
+  },
   updatePost: (postId: string, payload: UpdatePostPayload): Promise<PostSummary> =>
     api.patch<PostSummary>(`/posts/${postId}`, payload).then((res) => res.data),
   deletePost: (postId: string): Promise<void> =>
     api.delete<void>(`/posts/${postId}`).then((res) => res.data),
-  analyzePostImage: async (type: "LOST" | "FOUND", files: MobileImageFile[], provider?: "gemini" | "qwen"): Promise<ImageAnalysisResult> => {
+  analyzePostImage: async (type: "LOST" | "FOUND", files: MobileImageFile[], provider?: "gemini" | "deepseek"): Promise<ImageAnalysisResult> => {
     const formData = new FormData();
     formData.append("type", type);
     if (provider) formData.append("provider", provider);

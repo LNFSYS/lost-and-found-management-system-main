@@ -129,3 +129,32 @@ test("analyzePostImages rejects more than five images before calling external se
     /tối đa 5 ảnh/
   );
 });
+
+test("Gemini 429 or RESOURCE_EXHAUSTED returns GEMINI_QUOTA_EXCEEDED for DeepSeek fallback prompt", async () => {
+  const { AppError } = await import("../../../shared/domain/app-error.js");
+  const { createGeminiImageAnalyzer } = await import("./gemini-image-analyzer.js");
+  const file = {
+    fieldname: "files",
+    originalname: "item.png",
+    encoding: "7bit",
+    mimetype: "image/png",
+    size: 8,
+    buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  } as Express.Multer.File;
+  const analyzer = createGeminiImageAnalyzer({
+    apiKey: "test-key",
+    model: "gemini-3.6-flash",
+    timeoutMs: 1000,
+    request: async () => Response.json(
+      { error: { status: "RESOURCE_EXHAUSTED", message: "Quota exceeded" } },
+      { status: 429 }
+    )
+  });
+
+  await assert.rejects(
+    () => analyzer.analyze([file], "FOUND", ["Ví / bóp"]),
+    (error: unknown) => error instanceof AppError
+      && error.code === "rate_limited"
+      && error.errorCode === "GEMINI_QUOTA_EXCEEDED"
+  );
+});

@@ -1,10 +1,11 @@
 # Kiểm duyệt đầu vào phân tích mô tả ảnh — local
 
-## Phạm vi đã thu hẹp theo yêu cầu
+## Phạm vi kiểm duyệt
 
-Chỉ kiểm tra ảnh tại endpoint phân tích tạo bản nháp mô tả, áp dụng cho Gemini, Qwen và DeepSeek. Chỉ inject moderator vào dịch vụ tạo bản nháp bài đăng trong `main/services.ts`.
+Kiểm tra ảnh tại endpoint phân tích tạo bản nháp mô tả (Gemini và DeepSeek) và kiểm duyệt cả text lẫn ảnh tại luồng đăng/cập nhật bài (`createPost`, `submitPostWithMedia`, `updatePost`, `uploadMedia`).
 
-Không thay đổi upload/lưu ảnh, tạo/sửa bài, quyền riêng tư, matching, ảnh liên hệ claim, chat hoặc luồng Staff. Những chỉnh sửa trước đây của tác vụ này trong các phần đó đã được gỡ, giữ hành vi có sẵn của dev. Bỏ qua nút phân tích thì bộ lọc này không chạy; đây không phải cơ chế kiểm duyệt mọi ảnh đăng trên hệ thống.
+- Tại bước **Phân tích ảnh**: nếu phát hiện nội dung vi phạm nghiêm trọng (ma túy, máu me, bạo lực, dao/mã tấu/vũ khí nguy hiểm, bao cao su/18+...), hệ thống chặn trả bản nháp và hiển thị popup cảnh báo.
+- Tại bước **Đăng bài / Cập nhật bài**: nếu người dùng cố tình gửi text hoặc ảnh vi phạm nghiêm trọng, hệ thống **ẩn bài viết (`HIDDEN`)**, **khóa tài khoản (`DISABLED`)** và thu hồi phiên đăng nhập ngay lập tức. Giấy tờ tùy thân (CCCD, thẻ sinh viên, thẻ ngân hàng) vẫn được chuyển sang `PRIVATE_DETAILS` để bảo vệ quyền riêng tư, không khóa tài khoản.
 
 ## Cấu hình
 
@@ -15,7 +16,7 @@ IMAGE_MODERATION_ENABLED=true
 IMAGE_MODERATION_TIMEOUT_MS=60000
 ```
 
-Dùng cấu hình DeepSeek/Vilao hiện có. Khi bật, mỗi ảnh được gửi riêng tới dịch vụ này để phân loại trước khi gọi AI mô tả được chọn, kể cả chọn Qwen. Nếu lỗi mạng, timeout, phản hồi sai hoặc không xác định rõ thì không trả bản nháp. Khởi động lại API để áp dụng cấu hình.
+Dùng cấu hình DeepSeek/Vilao hiện có (kèm fallback sang Gemini khi được cấu hình). Khi bật, mỗi ảnh được gửi riêng để phân loại trước khi gọi AI mô tả được chọn. Nếu lỗi mạng, timeout, phản hồi sai hoặc không xác định rõ thì không trả bản nháp. Khởi động lại API để áp dụng cấu hình.
 
 ## Quy tắc phân tích
 

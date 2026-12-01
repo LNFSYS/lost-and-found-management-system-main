@@ -14,7 +14,9 @@ import * as ImagePicker from "expo-image-picker";
 import { colors, radii, spacing } from "@/constants/theme";
 import { SecureImage } from "@/components/secure-image";
 import {
+  getApiErrorCode,
   getApiErrorMessage,
+  getApiErrorStatus,
   postService,
   type ImageAnalysisResult,
   type MobileImageFile,
@@ -62,7 +64,7 @@ export function PostFormMediaPicker({
 }: PostFormMediaPickerProps) {
   const [sourceModalVisible, setSourceModalVisible] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [activeProvider, setActiveProvider] = useState<"gemini" | "qwen">("gemini");
+  const [activeProvider, setActiveProvider] = useState<"gemini" | "deepseek">("gemini");
   const [analysisStepIndex, setAnalysisStepIndex] = useState(0);
   const [aiResult, setAiResult] = useState<ImageAnalysisResult | null>(initialAiResult);
   const [prevInitialAiResult, setPrevInitialAiResult] = useState(initialAiResult);
@@ -215,7 +217,7 @@ export function PostFormMediaPicker({
     [disabled, isAnalyzing, images, onChangeImages]
   );
 
-  const handleAnalyzeImages = useCallback(async (provider: "gemini" | "qwen") => {
+  const handleAnalyzeImages = useCallback(async (provider: "gemini" | "deepseek") => {
     if (disabled || isAnalyzing) return;
     if (images.length === 0) {
       Alert.alert(
@@ -237,8 +239,23 @@ export function PostFormMediaPicker({
       onAnalysisSuccess?.(result);
     } catch (error) {
       const msg = getApiErrorMessage(error);
+      const apiCode = getApiErrorCode(error);
+      const status = getApiErrorStatus(error);
       setAiError(msg);
-      Alert.alert("Phân tích ảnh thất bại", msg);
+      if (provider === "gemini" && (status === 429 || apiCode === "GEMINI_QUOTA_EXCEEDED")) {
+        Alert.alert(
+          "Gemini đã hết lượt hoặc đang quá tải",
+          "Gemini hiện đã hết lượt sử dụng hoặc đang quá tải. Hãy sử dụng DeepSeek (Recommended) để phân tích ảnh.",
+          [
+            { text: "Đóng", style: "cancel" },
+            { text: "Dùng DeepSeek (Recommended)", onPress: () => void handleAnalyzeImages("deepseek") },
+          ]
+        );
+      } else if (apiCode === "SEVERE_CONTENT_WARNING") {
+        Alert.alert("Cảnh báo nội dung vi phạm", msg, [{ text: "Tôi đã hiểu", style: "cancel" }]);
+      } else {
+        Alert.alert("Phân tích ảnh thất bại", msg);
+      }
     } finally {
       setIsAnalyzing(false);
     }
@@ -358,14 +375,20 @@ export function PostFormMediaPicker({
       </View>
 
       {/* Helper text under grid */}
-      {(["gemini", "qwen"] as const).map(provider => <Pressable
+      {(["gemini", "deepseek"] as const).map(provider => <Pressable
         key={provider} accessibilityRole="button"
-        accessibilityLabel={`Phân tích bằng ${provider === "gemini" ? "Gemini" : "Qwen"}`}
+        accessibilityLabel={provider === "gemini" ? "Phân tích bằng Gemini" : "Phân tích bằng DeepSeek (Recommended)"}
         disabled={disabled || isAnalyzing || images.length === 0}
         onPress={() => void handleAnalyzeImages(provider)}
         style={[styles.reAnalyzeBtn, { marginTop: 8, opacity: disabled || isAnalyzing || images.length === 0 ? 0.5 : 1 }]}
       >
-        <Text style={styles.reAnalyzeBtnText}>{isAnalyzing && activeProvider === provider ? "Đang phân tích bằng " : "Phân tích bằng "}{provider === "gemini" ? "Gemini" : "Qwen"}</Text>
+        <Text style={styles.reAnalyzeBtnText}>
+          {isAnalyzing && activeProvider === provider
+            ? `Đang phân tích bằng ${provider === "gemini" ? "Gemini" : "DeepSeek"}`
+            : provider === "gemini"
+              ? "Phân tích bằng Gemini"
+              : "Phân tích bằng DeepSeek (Recommended)"}
+        </Text>
       </Pressable>)}
       <Text style={styles.instructionNote}>
         Mẹo: Chọn góc chụp sáng rõ, bao quát toàn bộ đồ vật và các chi tiết đặc biệt (logo, tem, số hiệu, vết xước) để AI nhận dạng chính xác nhất.

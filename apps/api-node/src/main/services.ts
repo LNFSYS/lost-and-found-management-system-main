@@ -24,7 +24,6 @@ import { createCloudflareIllustrationModel } from "../modules/posts/infrastructu
 import { createPostUseCases } from "../modules/posts/application/post.use-cases.js";
 import { createGeminiImageAnalyzer } from "../modules/posts/infrastructure/gemini-image-analyzer.js";
 import { createLocalAiImageAnalyzer } from "../modules/posts/infrastructure/local-ai-image-analyzer.js";
-import { createQwenImageAnalyzer } from "../modules/posts/infrastructure/qwen-image-analyzer.js";
 import { createRealtimeUseCases } from "../modules/realtime/application/realtime.use-cases.js";
 import { createChatSocketUseCases } from "../modules/realtime/application/chat-socket.use-cases.js";
 import { createCallSocketUseCases } from "../modules/realtime/application/call-socket.use-cases.js";
@@ -152,11 +151,53 @@ export function createServices(persistence: Persistence, config: typeof env = en
     fallback: config.gemini.apiKey ? createGeminiImageAnalyzer(config.gemini) : undefined
   });
   const imageModerator = config.imageModeration.enabled
-    ? createVisionImageModerator({ ...config.deepseek, timeoutMs: config.imageModeration.timeoutMs }) : undefined;
+    ? createVisionImageModerator({
+        ...config.deepseek,
+        timeoutMs: config.imageModeration.timeoutMs,
+        geminiFallback: config.gemini.apiKey ? config.gemini : undefined
+      })
+    : undefined;
+  const moderationEnforcement = {
+    async banUserForSevereViolation(
+      input: { userId: string; postId: string; reason: string; details: string },
+      connection: import("../shared/application/transaction.js").TransactionContext
+    ) {
+      const activeAdminCount = await adminReportingRepository.lockActiveAdmins(connection);
+      const userTarget = await adminReportingRepository.findUserTarget(input.userId, connection, true);
+      if (!userTarget) return { banned: false };
+      if (userTarget.isAdmin && userTarget.status === "ACTIVE" && activeAdminCount <= 1) {
+        return { banned: false };
+      }
+      await adminReportingRepository.setUserStatus(input.userId, "DISABLED", connection);
+      await adminReportingRepository.revokeRefreshTokens(input.userId, connection);
+      await adminReportingRepository.createModerationAction({
+        id: id(),
+        adminId: input.userId,
+        reportId: null,
+        actionType: "BAN_USER",
+        targetType: "USER",
+        targetId: input.userId,
+        note: input.details
+      }, connection);
+      await adminAuditRepository.record({
+        id: id(),
+        actorId: input.userId,
+        action: "AUTO_BAN_SEVERE_POST_VIOLATION",
+        targetType: "USER",
+        targetId: input.userId,
+        beforeState: { status: userTarget.status },
+        afterState: { status: "DISABLED", postId: input.postId, postStatus: "HIDDEN", reason: input.reason },
+        reason: input.details
+      }, connection);
+      return { banned: true };
+    }
+  };
   const postService = createPostUseCases({
     postRepository, matchingRepository, matchingService,
     withTransaction: transaction, id, mediaStorage: postMediaStorage, logger: console, uploads: mediaUploads, illustrations,
-    imageAnalyzer: localImageAnalyzer
+    imageAnalyzer: localImageAnalyzer,
+    imageModerator,
+    moderationEnforcement
   });
   const claimService = createClaimUseCases({
     contactPhotos: createContactPhotoUseCases({ repository: persistence.contactPhotoRepository, claims: claimRepository, matching: matchingRepository,
@@ -170,20 +211,14 @@ export function createServices(persistence: Persistence, config: typeof env = en
     hashIdempotencyPayload: security.hashToken, logger: console, uploads: mediaUploads
   });
   const draftProvider = process.env.LNFS_IMAGE_ANALYSIS_PROVIDER || "gemini";
-  if (!["gemini", "qwen", "deepseek"].includes(draftProvider)) throw new Error("Unsupported LNFS_IMAGE_ANALYSIS_PROVIDER");
+  if (!["gemini", "deepseek"].includes(draftProvider)) throw new Error("Unsupported LNFS_IMAGE_ANALYSIS_PROVIDER");
   const deepseekDraftAnalyzer = createDeepSeekImageAnalyzer(config.deepseek);
   const geminiDraftAnalyzer = createGeminiImageAnalyzer(config.gemini);
-  const qwenDraftAnalyzer = process.env.QWEN_API_KEY ? createQwenImageAnalyzer({
-      serviceUrl: process.env.QWEN_SERVICE_URL || "http://127.0.0.1:8000",
-      apiKey: process.env.QWEN_API_KEY || "",
-      timeoutMs: Number(process.env.QWEN_TIMEOUT_MS || "180000")
-    }) : undefined;
-  if (draftProvider === "qwen" && !qwenDraftAnalyzer) throw new Error("QWEN_API_KEY is required for default Qwen provider");
   const geminiImageService = createImageAnalysisUseCases({
     moderator: imageModerator,
     postRepository,
-    analyzer: draftProvider === "deepseek" ? deepseekDraftAnalyzer : draftProvider === "qwen" ? qwenDraftAnalyzer! : geminiDraftAnalyzer,
-    analyzers: { gemini: geminiDraftAnalyzer, qwen: qwenDraftAnalyzer, deepseek: deepseekDraftAnalyzer }
+    analyzer: draftProvider === "deepseek" ? deepseekDraftAnalyzer : geminiDraftAnalyzer,
+    analyzers: { gemini: geminiDraftAnalyzer, deepseek: deepseekDraftAnalyzer }
   });
   const radarService = createRadarUseCases({ radarRepository: persistence.radarRepository, idFactory: id });
   return {
