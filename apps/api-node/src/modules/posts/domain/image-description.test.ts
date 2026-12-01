@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { coherentDescription, polishedDescription, sentenceCase, resolveQwenCategory, uniqueEvidence } from "./qwen-description.js";
+import { coherentDescription, polishedDescription, sentenceCase, resolveImageCategory, uniqueEvidence } from "./image-description.js";
 
 test("duplicate sentences across images are removed while distinct details survive", () => {
   assert.equal(coherentDescription(["Balo xanh đậm. Có ba sọc trắng.", "  Balo xanh đậm.\nCó túi khóa kéo phía trước."]),
@@ -10,25 +10,25 @@ test("duplicate sentences across images are removed while distinct details survi
 });
 
 test("backpack maps only to a unique existing Vietnamese category", () => {
-  assert.equal(resolveQwenCategory(["backpack", "ba lô"], ["Balo", "Ví / bóp"]), "Balo");
-  assert.equal(resolveQwenCategory(["backpack"], ["Ví / bóp"]), "");
-  assert.equal(resolveQwenCategory(["bag"], ["Balo", "Túi xách"]), "");
-  assert.equal(resolveQwenCategory(["backpack", "wallet"], ["Balo", "Ví / bóp"]), "");
-  assert.equal(resolveQwenCategory(["wallet"], ["Ví / bóp"]), "Ví / bóp");
+  assert.equal(resolveImageCategory(["backpack", "ba lô"], ["Balo", "Ví / bóp"]), "Balo");
+  assert.equal(resolveImageCategory(["backpack"], ["Ví / bóp"]), "");
+  assert.equal(resolveImageCategory(["bag"], ["Balo", "Túi xách"]), "");
+  assert.equal(resolveImageCategory(["backpack", "wallet"], ["Balo", "Ví / bóp"]), "");
+  assert.equal(resolveImageCategory(["wallet"], ["Ví / bóp"]), "Ví / bóp");
 });
 
 test("phone autofill handles uppercase Vietnamese D in the live catalog", () => {
   for (const objectName of ["phone", "Điện thoại", "ĐIỆN THOẠI", "điện thoại màu đỏ"]) {
-    assert.equal(resolveQwenCategory([objectName], ["Điện thoại", "Balo"]), "Điện thoại");
+    assert.equal(resolveImageCategory([objectName], ["Điện thoại", "Balo"]), "Điện thoại");
   }
 });
 
 test("thermos names resolve to the existing water-bottle category without matching arbitrary bottles", () => {
   for (const name of ["bình giữ nhiệt", "bình giữ nhiệt màu xám", "BÌNH NƯỚC", "thermos", "vacuum flask", "water bottle"]) {
-    assert.equal(resolveQwenCategory([name], ["Bình nước", "Balo"]), "Bình nước");
+    assert.equal(resolveImageCategory([name], ["Bình nước", "Balo"]), "Bình nước");
   }
-  assert.equal(resolveQwenCategory(["medicine bottle"], ["Bình nước"]), "");
-  assert.equal(resolveQwenCategory(["thermos"], ["Balo"]), "");
+  assert.equal(resolveImageCategory(["medicine bottle"], ["Bình nước"]), "");
+  assert.equal(resolveImageCategory(["thermos"], ["Balo"]), "");
 });
 
 test("fluent descriptions capitalize sentence starts and retain logo casing", () => {

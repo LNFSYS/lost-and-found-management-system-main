@@ -24,7 +24,8 @@ export function errorHandler(error: unknown, _request: Request, response: Respon
     if (error.code === "rate_limited" && Number.isFinite(error.retryAfterSeconds) && error.retryAfterSeconds! > 0) {
       response.setHeader("Retry-After", Math.min(86_400, Math.ceil(error.retryAfterSeconds!)));
     }
-    return response.status(applicationErrorStatus[error.code]).json({ message: error.message });
+    const payload = error.errorCode ? { code: error.errorCode, message: error.message } : { message: error.message };
+    return response.status(applicationErrorStatus[error.code]).json(payload);
   }
   const code = typeof error === "object" && error !== null && "code" in error
     ? String((error as { code?: unknown; }).code ?? "")

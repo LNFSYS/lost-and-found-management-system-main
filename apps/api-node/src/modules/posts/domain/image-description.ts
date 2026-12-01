@@ -28,6 +28,7 @@ function joinDetails(values: string[]): string {
 }
 
 const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 function objectLabel(name: string): string {
   return name.trim().replace(/^(?:một\s+)?(?:chiếc|cái)\s+/iu, "")
     .match(/^(?:điện thoại|bình giữ nhiệt|bình nước|balo|ba lô|túi xách|máy tính|ví|bình|chai|cốc)/iu)?.[0]
@@ -37,7 +38,7 @@ function objectLabel(name: string): string {
 export function compactDetails(features: string[], objectName: string, subject: string): string[] {
   const prefix = new RegExp(`^(?:một\\s+)?(?:(?:chiếc|cái)\\s+)?${escapePattern(objectLabel(objectName))}(?=\\s|$)\\s*`, "iu");
   const key = (value: string) => value.toLocaleLowerCase("vi").replace(/\bmàu\s+/gu, "")
-    .replace(/ở phía /gu, "ở ").replace(/\s+/gu, " ").trim();
+    .replace(/ở phía /gu, "ở ").replace(/\s+/g, " ").trim();
   const seen = new Set<string>();
   return features.flatMap(value => value.split(/[,;\n]+/u)).map(value => value.trim().replace(prefix, "")
     .replace(/^có\s+/iu, "").replace(/^(?:được\s+)?làm bằng\s+/iu, "chất liệu ").replace(/[.!?;]+$/u, ""))
@@ -94,7 +95,7 @@ export function isHumanSubject(value: string | null): boolean {
   return /^(?:ban tay|ngon tay|nguoi|hand|hands|finger|person|human)(?: |$)/.test(normalized(value ?? ""));
 }
 
-export function resolveQwenCategory(evidence: Array<string | null>, catalogNames: string[]): string {
+export function resolveImageCategory(evidence: Array<string | null>, catalogNames: string[]): string {
   const detected = evidence.map(value => normalized(value ?? "").replace(/\s+mau\s+.+$/, "")).filter(Boolean);
   const matches = catalogNames.filter(name => {
     const target = normalized(name);
