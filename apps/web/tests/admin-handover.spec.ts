@@ -67,7 +67,7 @@ async function prepare(page: Page, calls: { created?: any; uploaded?: boolean; d
   await page.getByRole("button", { name: "Điểm bàn giao" }).click();
 }
 
-test("admin creates a mapped handover point and uploads a campus image", async ({ page }) => {
+test("admin creates a handover point without map configuration", async ({ page }) => {
   const calls: { created?: any; uploaded?: boolean } = {};
   await prepare(page, calls);
 
@@ -77,22 +77,19 @@ test("admin creates a mapped handover point and uploads a campus image", async (
   await page.getByLabel("Địa chỉ").fill("Tầng 1 thư viện");
   await page.getByLabel("Khu vực").selectOption(point.areaId);
   await page.getByLabel("Địa điểm cụ thể").selectOption(point.buildingId);
-  await page.getByLabel("Tọa độ X (%)").fill("63.5");
-  await page.getByLabel("Tọa độ Y (%)").fill("41.25");
-  await page.locator(".handover-map-upload input").setInputFiles({
-    name: "campus.png",
-    mimeType: "image/png",
-    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB", "base64")
-  });
+  await expect(page.getByLabel("Tọa độ X (%)")).toHaveCount(0);
+  await expect(page.locator(".handover-map-upload input")).toHaveCount(0);
+  await expect(page.getByLabel("URL ảnh map (tùy chọn)")).toHaveCount(0);
   await page.getByRole("button", { name: "Tạo điểm bàn giao" }).click();
 
   await expect(page.getByText("Đã tạo điểm bàn giao")).toBeVisible();
   expect(calls.created?.name).toBe("Quầy thư viện");
   expect(calls.created?.areaId).toBe(point.areaId);
   expect(calls.created?.buildingId).toBe(point.buildingId);
-  expect(calls.created?.mapPositionX).toBe(63.5);
-  expect(calls.created?.mapPositionY).toBe(41.25);
-  expect(calls.uploaded).toBe(true);
+  expect(calls.created?.mapPositionX).toBeUndefined();
+  expect(calls.created?.mapPositionY).toBeUndefined();
+  expect(calls.created?.mapImageUrl).toBeUndefined();
+  expect(calls.uploaded).toBeUndefined();
 });
 
 test("admin UI prevents hard delete when an active appointment uses the point", async ({ page }) => {

@@ -1384,6 +1384,8 @@ export const api = {
     raw<{ attempt: LostIllustration; draft: LostIllustrationDraft }>("/posts/illustrations", { method: "POST", cache: "no-store", body: JSON.stringify(payload) })
       .then(result => ({ ...result, draft: illustrationDraft(result.draft) })),
   listPosts: (filters: PostListFilters = {}) => raw<PostListResponse>(`/posts${queryString(filters)}`),
+  listManagedPosts: (filters: PostListFilters = {}) => raw<PostListResponse>(`/posts/management${queryString(filters)}`),
+  moderateAdminPost: (id: string, payload: { actionType: "HIDE_POST" | "DELETE_POST"; reason: string }) => raw<void>(`/admin/posts/${id}/moderation`, { method: "PATCH", body: JSON.stringify(payload) }),
   listMyPosts: (filters: PostListFilters = {}) => raw<PostListResponse>(`/posts/mine${queryString(filters)}`),
   getPost: (postId: string) => raw<PostSummary>(`/posts/${postId}`),
   closePost: (postId: string) => raw<PostSummary>(`/posts/${postId}/close`, { method: "POST" }),

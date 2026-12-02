@@ -17,6 +17,7 @@ const adminSession = {
 };
 
 test("admin login opens the dedicated sidebar workspace", async ({ page }) => {
+  await page.route("**/api/**", route => route.fulfill({ json: { items: [], total: 0, unreadTotal: 0 } }));
   await page.route("**/api/auth/refresh", (route) => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ message: "No session" }) }));
   await page.route("**/api/auth/login", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(adminSession) }));
   await page.route("**/api/admin/catalog", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ stats: { totalPosts: 0, processingPosts: 0, totalUsers: 1, returnedPosts: 0 }, categories: [], areas: [], buildings: [], handoverPoints: [] }) }));
@@ -58,6 +59,29 @@ async function prepareWorkspace(page: Page, roles: string[] = ["USER", "ADMIN"])
   return adminRequests;
 }
 
+for (const role of ["ADMIN", "STAFF"]) test(`${role} manages posts from operations sidebar`, async ({ page }) => {
+  await prepareWorkspace(page, ["USER", role]);
+  const post = { id: "post-1", title: "Bình nước màu xanh", type: "LOST", status: "OPEN", owner: { fullName: "Người đăng" }, category: null };
+  await page.route("**/api/posts/management?**", route => route.fulfill({ json: { items: [post], total: 1, page: 1, pageSize: 20 } }));
+  let payload: unknown;
+  await page.route("**/api/admin/posts/post-1/moderation", route => { payload = route.request().postDataJSON(); return route.fulfill({ status: 204 }); });
+  await page.goto("/admin");
+  await expect(page.getByRole("button", { name: "Cấu hình", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Quản lý bài viết", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Quản lý bài viết" })).toBeVisible();
+  const searchRequest = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === "/api/posts/management" && url.searchParams.get("q") === "bình nước" && url.searchParams.get("page") === "1";
+  });
+  await page.getByLabel("Tìm bài viết").fill("bình nước");
+  await searchRequest;
+  await expect(page.getByRole("button", { name: "Ẩn", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Ẩn", exact: true }).click();
+  await page.getByLabel("Lý do xử lý").fill("Bài đăng trùng lặp");
+  await page.getByRole("button", { name: "Xác nhận", exact: true }).click();
+  await expect.poll(() => payload).toEqual({ actionType: "HIDE_POST", reason: "Bài đăng trùng lặp" });
+});
+
 for (const width of [1920, 1536, 1280, 390]) {
   test(`staff intake fits the workspace at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -84,7 +108,7 @@ for (const width of [1920, 1536, 1280, 390]) {
 }
 
 for (const width of [1440, 390]) {
-  test(`internal workspace is inside administration with two-way user navigation at ${width}px`, async ({ page }) => {
+  test(`internal workspace is inside administration without access to user pages at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -108,17 +132,6 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("button", { name: "Danh mục", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("link", { name: "Giao diện người dùng" })).toHaveCount(0);
     await page.goto("/home");
-    await expect(page).toHaveURL(/\/home$/);
-    await expect(page.getByRole("heading", { name: /Đồ thất lạc/ })).toBeVisible();
-    if (width <= 900) {
-      await page.getByRole("button", { name: "Mở menu" }).click();
-    }
-    await expect(page.getByRole("navigation", { name: "Điều hướng chính" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Khu vực nội bộ" })).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Quản trị", exact: true })).toBeVisible();
-    await page.getByRole("link", { name: "Quản trị", exact: true }).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `../../test-results/home/admin-user-view-${width}.png` });
-    await page.getByRole("link", { name: "Quản trị", exact: true }).click();
     await expect(page).toHaveURL(/\/admin$/);
     await expect(page.getByRole("heading", { name: "Bảng quản trị" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
@@ -133,15 +146,14 @@ test("Staff uses the same workspace without Admin permissions and retains legacy
   await expect(page).toHaveURL(/\/admin\/staff\?custodyRequestId=fixture#queue$/);
   await expect(page.getByRole("heading", { name: "Tiếp nhận & Quản lý Custody" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Người dùng", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Cấu hình", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cấu hình", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Vận hành", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Moderation", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Khu vực", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Điểm bàn giao", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Giao diện người dùng" })).toHaveCount(0);
   await page.goto("/home");
-  await page.getByRole("link", { name: "Quản trị", exact: true }).click();
-  await expect(page).toHaveURL(/\/admin/);
+  await expect(page).toHaveURL(/\/admin\/staff$/);
   await page.goto("/admin?tab=users");
   await expect(page).toHaveURL(/\/admin\/staff$/);
   expect(adminRequests).toEqual([]);
