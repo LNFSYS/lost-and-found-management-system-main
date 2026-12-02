@@ -23,6 +23,14 @@ const incidentTime = z.coerce.date().refine(
   "Thời điểm không được nằm trong tương lai"
 );
 
+export const transitLocationSchema = z.object({
+  areaId: uuid.nullable().optional(),
+  buildingId: uuid.nullable().optional(),
+  roomText: nullableText(100),
+  customLocation: nullableText(255),
+  timeEstimateText: nullableText(100)
+});
+
 const basePostFields = {
   title: z.string().trim().min(5, "Tiêu đề phải có ít nhất 5 ký tự").max(255, "Tiêu đề không được vượt quá 255 ký tự"),
   description: z.string().trim().min(10, "Mô tả phải có ít nhất 10 ký tự").max(5000, "Mô tả không được vượt quá 5.000 ký tự"),
@@ -33,6 +41,10 @@ const basePostFields = {
   customLocation: nullableText(255),
   contactInfo: z.string().trim().min(3, "Thông tin liên hệ phải có ít nhất 3 ký tự").max(255, "Thông tin liên hệ không được vượt quá 255 ký tự"),
   lostFoundAt: incidentTime,
+  lostFoundEndAt: z.preprocess(
+    (value) => (value === "" || value === null || value === undefined ? null : value),
+    incidentTime.nullable().optional()
+  ),
   handoverPointId: uuid.nullable().optional(),
   visibilityMode: visibilityMode.optional()
 };
@@ -44,10 +56,20 @@ function validatePostShape(value: {
   customLocation?: string | null;
   handoverPointId?: string | null;
   visibilityMode?: "PUBLIC" | "PRIVATE_DETAILS";
+  lostFoundAt?: Date;
+  lostFoundEndAt?: Date | null;
+  transitLocations?: Array<{
+    areaId?: string | null;
+    buildingId?: string | null;
+    roomText?: string | null;
+    customLocation?: string | null;
+    timeEstimateText?: string | null;
+  }> | null;
 }, context: z.RefinementCtx) {
-  const hasLocation = Boolean(value.areaId || value.customLocation || value.handoverPointId);
+  const hasTransit = Boolean(value.transitLocations && value.transitLocations.length > 0);
+  const hasLocation = Boolean(value.areaId || value.customLocation || value.handoverPointId || hasTransit);
   if (!hasLocation) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["areaId"], message: "Cần có khu vực, vị trí tùy chỉnh hoặc điểm bàn giao" });
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["areaId"], message: "Cần có khu vực, vị trí tùy chỉnh, điểm bàn giao hoặc danh sách địa điểm đi qua" });
   }
   if (value.buildingId && !value.areaId) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["buildingId"], message: "Địa điểm cụ thể phải thuộc một khu vực" });
@@ -60,6 +82,11 @@ function validatePostShape(value: {
   }
   if (value.type === "FOUND" && !value.handoverPointId && !value.areaId && !value.customLocation) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["handoverPointId"], message: "Bài đăng nhặt được cần có điểm bàn giao hoặc nơi lưu giữ hợp lệ" });
+  }
+  if (value.lostFoundAt && value.lostFoundEndAt) {
+    if (new Date(value.lostFoundEndAt).getTime() < new Date(value.lostFoundAt).getTime()) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["lostFoundEndAt"], message: "Thời điểm kết thúc phải sau hoặc bằng thời điểm bắt đầu" });
+    }
   }
 }
 
@@ -92,7 +119,8 @@ export const createPostSchema = z.object({
     confidence: z.coerce.number().min(0).max(1),
     imageEmbedding: z.array(z.number()).max(1024).optional()
   }).optional(),
-  imageEmbedding: z.array(z.number()).max(1024).optional()
+  imageEmbedding: z.array(z.number()).max(1024).optional(),
+  transitLocations: z.array(transitLocationSchema).max(10).optional()
 }).superRefine((value, context) => {
   validatePostShape(value, context);
   if ((value.illustrationId || value.illustrationDraftId) && value.type !== "LOST") context.addIssue({ code: z.ZodIssueCode.custom, path: ["illustrationId"], message: "Ảnh minh họa AI chỉ dành cho bài LOST." });
@@ -116,9 +144,14 @@ export const updatePostSchema = z.object({
   customLocation: nullableText(255),
   contactInfo: basePostFields.contactInfo.optional(),
   lostFoundAt: incidentTime.optional(),
+  lostFoundEndAt: z.preprocess(
+    (value) => (value === "" || value === null || value === undefined ? null : value),
+    incidentTime.nullable().optional()
+  ),
   handoverPointId: uuid.nullable().optional(),
   visibilityMode: visibilityMode.optional(),
-  status: writableStatus.optional()
+  status: writableStatus.optional(),
+  transitLocations: z.array(transitLocationSchema).max(10).optional()
 }).refine(atLeastOne, "Cần ít nhất một trường để cập nhật");
 
 function resolveQueryAlias<T extends { q?: string; query?: string; keyword?: string }>(data: T): T {

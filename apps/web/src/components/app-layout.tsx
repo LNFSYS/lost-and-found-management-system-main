@@ -3,6 +3,7 @@ import { Link, NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../context/auth-context";
 import { useNetworkStatus } from "../hooks/use-network-status";
+import { RouteGuard } from "./route-guard";
 import { NotificationCenter } from "./notification-center";
 
 export function AppLayout() {
@@ -29,7 +30,7 @@ export function AppLayout() {
   const hasAdminWorkspace = user?.roles.some(role => role === "STAFF" || role === "ADMIN");
   const viewingOwnMatch = /^\/posts\/[^/]+\/matches$/.test(location.pathname);
   const viewingChat = /^\/claims(?:\/[^/]+)?\/?$/.test(location.pathname);
-  if (!ready) return <main className="center-state" role="status">Đang kiểm tra phiên đăng nhập…</main>;
+  if (!ready) return <RouteGuard />;
   if (hasAdminWorkspace) {
     const postDetail = /^\/posts\/([^/]+)\/?$/.exec(location.pathname);
     return <Navigate replace to={postDetail ? `/admin?tab=posts&postId=${encodeURIComponent(postDetail[1])}` : isAdmin ? "/admin" : "/admin/staff"} />;

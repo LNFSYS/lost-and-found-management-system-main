@@ -1,6 +1,6 @@
 import type { TransactionContext } from "../../../shared/application/transaction.js";
-import type { MediaKind, PostRecord, PostStatus, PostType, StoredMediaRecord, VisibilityMode } from "../domain/post.js";
-export type { MediaKind, PostMediaRecord, PostRecord, PostStatus, PostType, StoredMediaRecord, VisibilityMode } from "../domain/post.js";
+import type { MediaKind, PostRecord, PostStatus, PostTransitLocationRecord, PostType, StoredMediaRecord, VisibilityMode } from "../domain/post.js";
+export type { MediaKind, PostMediaRecord, PostRecord, PostStatus, PostTransitLocationRecord, PostType, StoredMediaRecord, VisibilityMode } from "../domain/post.js";
 
 import type { ListOwnPostsQuery, ListPostsQuery } from "./post.dto.js";
 
@@ -63,6 +63,7 @@ export interface PostRepository {
     customLocation?: string | null;
     contactInfo: string;
     lostFoundAt: Date;
+    lostFoundEndAt?: Date | null;
     handoverPointId?: string | null;
     expiresAt: Date;
     imageEmbedding?: number[] | null;
@@ -79,11 +80,21 @@ export interface PostRepository {
     customLocation?: string | null;
     contactInfo?: string;
     lostFoundAt?: Date;
+    lostFoundEndAt?: Date | null;
     handoverPointId?: string | null;
     visibilityMode?: VisibilityMode;
     status?: PostStatus;
     resolvedAt?: Date | null;
   }, queryable?: TransactionContext): Promise<void>;
+  replaceTransitLocations?(postId: string, locations: Array<{
+    id: string;
+    areaId?: string | null;
+    buildingId?: string | null;
+    roomText?: string | null;
+    customLocation?: string | null;
+    timeEstimateText?: string | null;
+    sortOrder: number;
+  }>, queryable?: TransactionContext): Promise<void>;
   lockOwnedPostForDeletion(postId: string, ownerId: string, queryable: TransactionContext): Promise<boolean>;
   hasDeletionBlockers(postId: string, queryable: TransactionContext): Promise<boolean>;
   softDeletePost(postId: string, ownerId: string, queryable?: TransactionContext): Promise<boolean>;
