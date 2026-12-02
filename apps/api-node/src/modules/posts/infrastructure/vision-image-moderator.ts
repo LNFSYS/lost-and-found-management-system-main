@@ -41,8 +41,7 @@ export function createVisionImageModerator(options: {
           sensitiveDocument = true;
           continue;
         }
-        if (result.reason === "personal_data") throw new AppError("invalid_input", "Ảnh chứa hoặc có thể chứa thông tin cá nhân chưa được che. Vui lòng che kín họ tên, ảnh chân dung, số giấy tờ, ngày tháng, địa chỉ, chữ ký và QR/barcode trước khi gửi; hoặc đăng mô tả chung không kèm ảnh.");
-        if (result.reason === "financial_credentials") throw new AppError("invalid_input", "Ảnh còn thông tin tài chính hoặc xác thực chưa được che. Với thẻ ngân hàng, hãy che kín tên chủ thẻ, toàn bộ số thẻ/tài khoản, ngày hết hạn, CVV/CVC, chữ ký và QR/barcode. Không gửi PIN, OTP hoặc mật khẩu.");
+        if (result.reason === "personal_data" || result.reason === "financial_credentials") throw new AppError("invalid_input", "Không tạo mô tả AI cho giấy tờ, thẻ hoặc ảnh chứa thông tin cá nhân/tài chính. Bạn vẫn có thể đăng giấy tờ và thẻ bằng cách chọn danh mục, nhập mô tả chung để Staff/Admin tiếp nhận. Không ghi PIN, OTP hoặc mật khẩu vào bài đăng.");
         if (result.reason === "dangerous_item") throw new AppError("invalid_input", "Không hỗ trợ tạo mô tả bằng AI cho vật phẩm có thể nguy hiểm. Vui lòng liên hệ bộ phận an ninh hoặc Staff.");
         if (result.reason === "restricted_product") throw new AppError("invalid_input", "Loại vật phẩm này không được hỗ trợ tạo mô tả bằng AI. Vui lòng chọn ảnh vật phẩm khác.");
         if (result.decision === "block") throw new AppError("invalid_input", result.reason === "unrelated"

@@ -23,12 +23,12 @@ Dùng cấu hình DeepSeek/Vilao hiện có. Khi bật, mỗi ảnh được g�
 - Chặn ảnh hoạt hình/anime/meme/minh họa độc lập không phải ảnh vật phẩm thực tế. Đồ vật thật có in hoạt hình lành tính vẫn được phép; không bắt buộc nền chụp phải ở trường.
 - Theo yêu cầu chủ dự án, chặn sản phẩm tình dục như bao cao su, gel bôi trơn tình dục và đồ chơi tình dục, kể cả bao bì kín. Đây là giới hạn của ứng dụng, không khẳng định sản phẩm bất hợp pháp.
 - Chặn ảnh giấy tờ chưa che kín thông tin cá nhân, ảnh chân dung, chữ ký, ngày tháng và QR/barcode.
-- Thẻ ngân hàng được phép khi tên chủ thẻ, toàn bộ số thẻ/tài khoản, hạn dùng, CVV/CVC, chữ ký và QR/barcode trên mặt được chụp đã che kín bằng vùng che đặc. Logo ngân hàng và màu thẻ có thể còn hiển thị. Không yêu cầu chụp mặt còn lại. Vẫn chặn PIN/OTP/mật khẩu.
-- Giấy tờ/thẻ được phân loại đã che chỉ trả tên và mô tả chung, không OCR/mô tả chi tiết tiếp; chọn danh mục thủ công. Không sửa quyền lưu trữ của bài hoặc ảnh.
+- Giấy tờ/thẻ ngân hàng, kể cả đã che thông tin, không trả bản nháp mô tả và không gọi tiếp provider mô tả. Chọn danh mục và nhập mô tả chung thủ công.
+- Chặn mô tả không chặn đăng bài hay tải ảnh. Luồng bảo vệ quyền xem và tiếp nhận của Staff/Admin vẫn do nghiệp vụ giấy tờ hiện có xử lý; tính năng này không tạo bản ảnh làm mờ công khai.
 - Một ảnh bị chặn trong bộ ảnh thì cả lượt không trả bản nháp.
 
 ## Giới hạn và kiểm thử
 
 Bước phân loại vẫn gửi ảnh gốc tới DeepSeek/Vilao; chưa đáp ứng yêu cầu không gửi dữ liệu nhạy cảm ra dịch vụ ngoài trong đề xuất nghiệp vụ S1/S2. Người dùng phải che thông tin trước khi gửi. Tài liệu nghiệp vụ và các luồng khác của nhóm không được sửa bởi tác vụ này.
 
-Test dùng verdict mô phỏng để kiểm tra chặn, bộ ảnh hỗn hợp, bản nháp chung và ngăn gọi provider mô tả khi bị chặn. Chưa đo độ chính xác trên tập ảnh nhạy cảm thực tế; model có thể bỏ sót hoặc chặn nhầm. Thử local bằng ảnh đồ vật và giấy tờ mẫu có dữ liệu giả, không cần ảnh gây sốc hay thông tin thật.
+Test dùng verdict mô phỏng để kiểm tra chặn, bộ ảnh hỗn hợp và ngăn gọi provider mô tả cho giấy tờ/thẻ. Chưa đo độ chính xác trên tập ảnh nhạy cảm thực tế; model có thể bỏ sót hoặc chặn nhầm. Thử local bằng ảnh đồ vật và giấy tờ mẫu có dữ liệu giả, không cần ảnh gây sốc hay thông tin thật.
