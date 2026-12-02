@@ -251,7 +251,7 @@ for (const viewport of [{ width: 1920, height: 872 }, { width: 1440, height: 640
     await page.setViewportSize(viewport);
     const ownerSession = { ...session, user: { ...session.user, ...post.owner, email: "owner@example.invalid" } };
     const currentClaim = { ...claim(), contactPhoto: { ...claim().contactPhoto!, required: false },
-      item: { ...claim().item, locationLabel: "Khu vuc doi chieu vat pham tai sanh A. ".repeat(35) } };
+      item: { ...claim().item, locationLabel: "Khu vuc doi chieu vat pham tai sanh A. ".repeat(70) } };
     await prepare(page, () => currentClaim, true, ownerSession);
     const rooms = Array.from({ length: 50 }, (_, index) => ({ ...currentClaim,
       id: index === 0 ? claimId : `99999999-9999-4999-8999-${String(index).padStart(12, "0")}` }));
