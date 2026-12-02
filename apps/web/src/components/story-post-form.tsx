@@ -831,9 +831,9 @@ export function StoryPostForm({
       ) : (
         <>
           <label className="story-field">
-            <span>Khu vực</span>
+            <span id={`${type}-area-label`}>Khu vực</span>
             <div className="story-field__control">
-              <select aria-label="Khu v?c" value={areaId} onChange={(event) => { setAreaId(event.target.value); updateDraft("buildingId", ""); }} disabled={!catalog}>
+              <select aria-labelledby={`${type}-area-label`} value={areaId} onChange={(event) => { setAreaId(event.target.value); updateDraft("buildingId", ""); }} disabled={!catalog}>
                 <option value="">Chọn khu vực</option>
                 {catalog?.areas.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
