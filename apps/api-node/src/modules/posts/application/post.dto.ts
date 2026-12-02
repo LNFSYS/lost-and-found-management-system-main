@@ -49,7 +49,7 @@ export type UpdatePostInput = {
   transitLocations?: TransitLocationInput[] | undefined;
 };
 
-export type ListPostsQuery = { sort: "newest" | "oldest" | "incident_newest" | "incident_oldest"; page: number; pageSize: number; type?: "LOST" | "FOUND" | undefined; status?: "OPEN" | "RESOLVED" | "MATCHED" | undefined; areaId?: string | undefined; buildingId?: string | undefined; q?: string | undefined; categoryId?: string | undefined; };
+export type ListPostsQuery = { sort: "newest" | "oldest" | "incident_newest" | "incident_oldest"; page: number; pageSize: number; type?: "LOST" | "FOUND" | undefined; status?: "OPEN" | "RESOLVED" | "MATCHED" | "CLOSED" | "EXPIRED" | "HIDDEN" | undefined; areaId?: string | undefined; buildingId?: string | undefined; q?: string | undefined; categoryId?: string | undefined; };
 
 export type ListOwnPostsQuery = { sort: "newest" | "oldest" | "incident_newest" | "incident_oldest"; page: number; pageSize: number; type?: "LOST" | "FOUND" | undefined; status?: "OPEN" | "CLOSED" | "RESOLVED" | "MATCHED" | "EXPIRED" | undefined; areaId?: string | undefined; buildingId?: string | undefined; q?: string | undefined; categoryId?: string | undefined; };
 

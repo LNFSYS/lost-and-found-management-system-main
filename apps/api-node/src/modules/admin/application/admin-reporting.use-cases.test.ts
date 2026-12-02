@@ -8,6 +8,20 @@ import type { AdminReportingRepository, DashboardBreakdown, DashboardSnapshot, D
 
 const fixedNow = new Date("2026-09-02T10:00:00.000Z");
 
+test("direct post management records actor and reason, and preserves deletion blockers", async () => {
+  const { repository, targets } = fakeRepository();
+  const audit: any[] = [];
+  const service = serviceFor(repository, audit);
+  await service.moderatePost("staff-id", "post-id", { actionType: "HIDE_POST", reason: "Duplicate post" });
+  assert.equal(targets.get("post-id")?.status, "HIDDEN");
+  assert.equal(audit[0].actorId, "staff-id");
+  assert.equal(audit[0].reason, "Duplicate post");
+  repository.hasDeletionBlockers = async () => true;
+  await assert.rejects(service.moderatePost("staff-id", "post-id", { actionType: "DELETE_POST", reason: "Duplicate post" }), { code: "conflict" });
+  assert.equal(audit.length, 1);
+  await assert.rejects(service.moderatePost("staff-id", "missing", { actionType: "HIDE_POST", reason: "Duplicate post" }), { code: "not_found" });
+});
+
 function makeReport(overrides: Partial<ModerationReportRecord> = {}): ModerationReportRecord {
   return {
     id: overrides.id ?? "report-id",

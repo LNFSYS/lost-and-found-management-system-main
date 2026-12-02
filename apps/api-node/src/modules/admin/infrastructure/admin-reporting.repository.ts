@@ -282,7 +282,7 @@ export function createAdminReportingRepository(database: SqlExecutor) {
     async createModerationAction(input: {
       id: string;
       adminId: string;
-      reportId: string;
+      reportId: string | null;
       actionType: ModerationActionType;
       targetType: ModerationTargetType;
       targetId: string;

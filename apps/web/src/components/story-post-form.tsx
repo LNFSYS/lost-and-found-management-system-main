@@ -1,5 +1,6 @@
 import {
   CalendarRange,
+  AlertTriangle,
   Camera,
   Check,
   ChevronRight,
@@ -9,18 +10,22 @@ import {
   MapPin,
   Plus,
   Route,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
   X
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { useAuth } from "../context/auth-context";
 import { useNetworkStatus } from "../hooks/use-network-status";
+import { AccessibleDialog } from "./accessible-dialog";
 import { LostIllustrationPanel } from "./lost-illustration-panel";
 import { ScanningItemsModal } from "./scanning-items-modal";
 import {
   api,
+  ApiError,
   type CreatedPost,
   type ImageAnalysisResult,
   type PostCatalog
@@ -122,7 +127,9 @@ export function StoryPostForm({
   const [catalogError, setCatalogError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
-  const [activeProvider, setActiveProvider] = useState<"gemini" | "qwen" | "deepseek">("gemini");
+  const [activeProvider, setActiveProvider] = useState<"gemini" | "deepseek">("gemini");
+  const [geminiQuotaModalOpen, setGeminiQuotaModalOpen] = useState(false);
+  const [severeWarningMessage, setSevereWarningMessage] = useState<string | null>(null);
   const analysisRequest = useRef(0);
   const analysisController = useRef<AbortController | null>(null);
   const aiCategory = useRef<string | null>(null);
@@ -142,8 +149,6 @@ export function StoryPostForm({
   const [mainCategoryId, setMainCategoryId] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [draft, setDraft] = useState<DraftState>(() => newDraft(defaultContact));
-  const [sensitiveConfirmed, setSensitiveConfirmed] = useState(false);
-  const [showSensitiveConfirm, setShowSensitiveConfirm] = useState(false);
 
   const isSensitiveCandidate = useMemo(() => {
     return files.some((f) => /cccd|cmnd|the[-_ ]?sv|student|atm|gplx|passport|can[-_ ]?cuoc/i.test(f.name))
@@ -278,8 +283,6 @@ export function StoryPostForm({
     setAnalysis(null);
     setError("");
     setFiles([]);
-    setSensitiveConfirmed(false);
-    setShowSensitiveConfirm(false);
     setIllustrationId(null);
     setIllustrationDraftId(null);
     setAreaId("");
@@ -325,16 +328,18 @@ export function StoryPostForm({
     setFiles((current) => current.filter((_, fileIndex) => fileIndex !== index));
   }
 
-  async function analyzeImage(provider: "gemini" | "qwen" | "deepseek") {
+  async function analyzeImage(provider: "gemini" | "deepseek") {
     if (!files.length || analysisController.current) return;
     setError("");
+    setGeminiQuotaModalOpen(false);
+    setSevereWarningMessage(null);
     if (!online) {
       setError("Bạn đang offline. Phân tích ảnh cần kết nối mạng và chưa được gửi.");
       return;
     }
-    if (isSensitiveCandidate && !sensitiveConfirmed) {
-      setShowSensitiveConfirm(true);
-      setError("Ảnh hoặc bài đăng có thể chứa giấy tờ tùy thân. Vui lòng xác nhận bạn đã che mờ các thông tin định danh cá nhân nhạy cảm trước khi gửi phân tích AI.");
+    if (isSensitiveCandidate) {
+
+      setError("Giấy tờ và thẻ không được tạo mô tả bằng AI. Bạn vẫn có thể chọn danh mục, nhập mô tả chung và đăng bài để Staff/Admin tiếp nhận.");
       return;
     }
     const controller = new AbortController();
@@ -367,6 +372,13 @@ export function StoryPostForm({
       if (requestId !== analysisRequest.current) return;
       const message = reason instanceof Error ? reason.message : "Không thể phân tích ảnh. Bạn vẫn có thể nhập thủ công.";
       setError(message);
+      if (reason instanceof ApiError) {
+        if (provider === "gemini" && (reason.status === 429 || reason.apiCode === "GEMINI_QUOTA_EXCEEDED")) {
+          setGeminiQuotaModalOpen(true);
+        } else if (reason.apiCode === "SEVERE_CONTENT_WARNING") {
+          setSevereWarningMessage(message);
+        }
+      }
       onAnalysisError?.(message);
     } finally {
       if (requestId === analysisRequest.current) {
@@ -405,7 +417,7 @@ export function StoryPostForm({
     onPostSubmitStart?.();
     try {
       const firstStop = draft.transitStops[0];
-      const post = await api.createPost({
+      const postPayload = {
         type,
         title: draft.title,
         description: draft.description,
@@ -427,7 +439,7 @@ export function StoryPostForm({
         lostFoundAt: new Date(draft.lostFoundAt).toISOString(),
         lostFoundEndAt: isTimeRange && draft.lostFoundEndAt ? new Date(draft.lostFoundEndAt).toISOString() : null,
         handoverPointId: type === "FOUND" ? draft.handoverPointId || null : null,
-        visibilityMode: type === "FOUND" && draft.privateDetails ? "PRIVATE_DETAILS" : "PUBLIC",
+        visibilityMode: (type === "FOUND" && draft.privateDetails ? "PRIVATE_DETAILS" : "PUBLIC") as "PUBLIC" | "PRIVATE_DETAILS",
         analysisSignals: analysis && typeof analysis.confidence === "number" && !illustrationId ? {
           visualAttributes: analysis.visualAttributes,
           visibleText: analysis.visibleText,
@@ -435,22 +447,11 @@ export function StoryPostForm({
           imageEmbedding: analysis.imageEmbedding ?? undefined
         } : undefined,
         imageEmbedding: analysis?.imageEmbedding ?? undefined
-      });
-
-      let mediaWarning: string | undefined;
-      if (files.length) {
-        let failedUploads = 0;
-        for (const selectedFile of files) {
-          try {
-            await api.uploadPostMedia(post.id, selectedFile);
-          } catch {
-            failedUploads += 1;
-          }
-        }
-        if (failedUploads > 0) {
-          mediaWarning = `Bài đã được tạo nhưng ${failedUploads}/${files.length} ảnh chưa tải lên thành công. Bạn có thể bổ sung ảnh ở trang bài đăng của tôi.`;
-        }
-      }
+      };
+      const post = files.length > 0
+        ? await api.submitPostWithMedia(postPayload, files)
+        : await api.createPost(postPayload);
+      const mediaWarning: string | undefined = undefined;
 
       const isSensitive = Boolean(analysis?.isSensitiveDocument)
         || /cccd|căn cước|cmnd|thẻ sinh viên|the sinh vien|mssv|gplx|bằng lái|thẻ ngân hàng|the atm|atm/i.test(`${post.title} ${draft.description}`);
@@ -538,34 +539,17 @@ export function StoryPostForm({
         </div>}
       </div>
       <div className="story-image-analysis-actions">
-        {(["gemini", "qwen", "deepseek"] as const).map(provider => <button key={provider} className="story-analyze-button" type="button" disabled={!online || !files.length || analyzing} onClick={() => void analyzeImage(provider)}>
-          {analyzing && activeProvider === provider ? <><LoaderCircle className="is-spinning" /> {provider === "gemini" ? "Gemini" : provider === "deepseek" ? "DeepSeek" : "Qwen"} đang phân tích...</> : <><Sparkles /> Phân tích bằng {provider === "gemini" ? "Gemini" : provider === "deepseek" ? "DeepSeek" : "Qwen"}</>}
+        {(["gemini", "deepseek"] as const).map(provider => <button key={provider} className="story-analyze-button" type="button" disabled={!online || !files.length || analyzing} onClick={() => void analyzeImage(provider)}>
+          {analyzing && activeProvider === provider
+            ? <><LoaderCircle className="is-spinning" /> {provider === "gemini" ? "Gemini" : "DeepSeek"} đang phân tích...</>
+            : <><Sparkles /> {provider === "gemini" ? "Phân tích bằng Gemini" : "Phân tích bằng DeepSeek (Recommended)"}</>}
         </button>)}
-        <p>Chọn Gemini, Qwen hoặc DeepSeek để gợi ý tên, mô tả và danh mục từ ảnh. Bạn có thể thử lần lượt các model trên cùng bộ ảnh.</p>
+        <p>Chọn Gemini hoặc DeepSeek (Recommended) để gợi ý tên, mô tả và danh mục từ ảnh. Bạn có thể thử lần lượt các model trên cùng bộ ảnh.</p>
       </div>
-      {(isSensitiveCandidate || showSensitiveConfirm) && (
-        <div style={{ backgroundColor: "#fef3c7", border: "1px solid #fde68a", borderRadius: "8px", padding: "0.75rem 1rem", marginTop: "0.75rem" }}>
-          <p style={{ margin: "0 0 0.5rem 0", color: "#92400e", fontSize: "0.875rem", fontWeight: 600 }}>
-            Cảnh báo bảo mật thông tin cá nhân (S1/S2):
-          </p>
-          <label style={{ display: "flex", alignItems: "flex-start", gap: "0.5rem", fontSize: "0.85rem", color: "#78350f", cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={sensitiveConfirmed}
-              onChange={(e) => {
-                setSensitiveConfirmed(e.target.checked);
-                if (e.target.checked) setError("");
-              }}
-              style={{ marginTop: "2px" }}
-            />
-             <span>Tôi đã che kín thông tin cá nhân, ảnh chân dung, chữ ký, ngày tháng và QR/barcode. Với thẻ ngân hàng, tôi đã che cả tên chủ thẻ, toàn bộ số thẻ/tài khoản và CVV/CVC. Tôi không gửi PIN, OTP hoặc mật khẩu.</span>
-          </label>
-        </div>
-      )}
       <div className="story-image-analysis-copy">
-        <p className="story-image-analysis-hint">Chọn một trong hai nút để tự động điền thông tin từ ảnh.</p>
+        <p className="story-image-analysis-hint">Chọn một trong các nút để tự động điền thông tin từ ảnh.</p>
         <p className="story-image-analysis-warning" style={{ color: "#92400e", backgroundColor: "#fffbeb", border: "1px solid #fef3c7", padding: "0.5rem 0.75rem", borderRadius: "6px", fontSize: "0.85rem", marginTop: "0.5rem" }}>
-          <strong>Lưu ý bảo mật:</strong> Chỉ gửi giấy tờ/thẻ ngân hàng đã che kín thông tin cá nhân, số thẻ/tài khoản, ngày tháng, CVV/CVC, chữ ký và QR/barcode. Không gửi PIN, OTP hoặc mật khẩu. Ảnh được gửi tới dịch vụ AI bên ngoài để kiểm duyệt khi tính năng này được bật, kể cả khi chọn Qwen. Nếu không muốn gửi ảnh, hãy nhập mô tả chung bằng tay và đăng không kèm ảnh.
+          <strong>Lưu ý bảo mật:</strong> Giấy tờ và thẻ vẫn được đăng để Staff/Admin tiếp nhận, nhưng không hỗ trợ tạo mô tả bằng AI. Hãy chọn danh mục và nhập mô tả chung, không ghi số giấy tờ, số thẻ, PIN, OTP hoặc mật khẩu. Khi bấm phân tích, ảnh được gửi tới dịch vụ AI bên ngoài để kiểm duyệt nếu tính năng này được bật, kể cả khi chọn Qwen.
         </p>
         <p className="story-image-analysis-note"><strong>Lưu ý:</strong> Thông tin điền sẵn từ ảnh chỉ mang tính tham khảo, không đảm bảo chính xác 100%. Vui lòng kiểm tra kỹ và chỉnh sửa trước khi đăng.</p>
       </div>
@@ -581,6 +565,7 @@ export function StoryPostForm({
       </div>
     </div>}
 
+    {error && <div className="story-form-message is-error" role="alert">{error}</div>}
     <div className="story-form-fields">
       <label className="story-field story-field--wide">
         <span>Tên vật phẩm</span>
@@ -848,7 +833,7 @@ export function StoryPostForm({
           <label className="story-field">
             <span>Khu vực</span>
             <div className="story-field__control">
-              <select value={areaId} onChange={(event) => { setAreaId(event.target.value); updateDraft("buildingId", ""); }} disabled={!catalog}>
+              <select aria-label="Khu v?c" value={areaId} onChange={(event) => { setAreaId(event.target.value); updateDraft("buildingId", ""); }} disabled={!catalog}>
                 <option value="">Chọn khu vực</option>
                 {catalog?.areas.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
@@ -858,7 +843,7 @@ export function StoryPostForm({
           {(!areaId || buildingOptions.length > 0) && (
             <label className="story-field">
               <span>{subLocationLabel}</span>
-              <select value={draft.buildingId} onChange={(event) => updateDraft("buildingId", event.target.value)} disabled={!areaId}>
+              <select aria-label={subLocationLabel} value={draft.buildingId} onChange={(event) => updateDraft("buildingId", event.target.value)} disabled={!areaId}>
                 <option value="">{subLocationPlaceholder}</option>
                 {buildingOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
@@ -891,7 +876,6 @@ export function StoryPostForm({
       <input type="checkbox" checked={draft.privateDetails} onChange={(event) => updateDraft("privateDetails", event.target.checked)} />
       <span><ShieldCheck /><strong>Giữ chi tiết nhạy cảm ở chế độ riêng tư</strong><small>Người xem công khai chỉ thấy thông tin cơ bản; chi tiết hỗ trợ xác minh được bảo vệ.</small></span>
     </label>}
-    {error && <div className="story-form-message is-error">{error}</div>}
     <div className="story-post-form__footer">
       <span><Camera /> Ảnh và nội dung chỉ được đăng sau khi bạn xác nhận</span>
       <button type="submit" disabled={!online || submitting || analyzing || generatingIllustration || !catalog}>
@@ -899,5 +883,85 @@ export function StoryPostForm({
       </button>
     </div>
     {!onPostSubmitStart && <ScanningItemsModal isOpen={submitting} type={type} />}
+    {geminiQuotaModalOpen && typeof document !== "undefined" && createPortal(
+      <div className="custody-modal-overlay" onClick={() => setGeminiQuotaModalOpen(false)}>
+        <AccessibleDialog
+          className="custody-modal sensitive-doc-dialog"
+          aria-labelledby="gemini-quota-title"
+          aria-describedby="gemini-quota-desc"
+          onDismiss={() => setGeminiQuotaModalOpen(false)}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <header className="custody-modal__header">
+            <span className="modal-badge" style={{ backgroundColor: "#fef3c7", color: "#b45309" }}>
+              <AlertTriangle size={24} />
+            </span>
+            <div style={{ flex: 1 }}>
+              <h2 id="gemini-quota-title" style={{ margin: 0, fontSize: "1.15rem", fontWeight: 700 }}>
+                Gemini đã hết lượt hoặc đang quá tải
+              </h2>
+            </div>
+            <button type="button" className="close-btn" aria-label="Đóng thông báo" onClick={() => setGeminiQuotaModalOpen(false)}>
+              <X size={20} />
+            </button>
+          </header>
+          <div id="gemini-quota-desc" style={{ padding: "0.75rem 0 1rem", lineHeight: 1.6, color: "#334155", fontSize: "0.95rem" }}>
+            <p style={{ margin: 0 }}>
+              Gemini hiện đã hết lượt sử dụng hoặc đang quá tải. Hãy sử dụng <strong>DeepSeek (Recommended)</strong> để phân tích ảnh.
+            </p>
+          </div>
+          <footer className="custody-modal-actions" style={{ display: "flex", gap: "0.75rem", justifyContent: "flex-end", flexWrap: "wrap" }}>
+            <button type="button" className="secondary-button" onClick={() => setGeminiQuotaModalOpen(false)}>
+              Đóng
+            </button>
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => {
+                setGeminiQuotaModalOpen(false);
+                void analyzeImage("deepseek");
+              }}
+            >
+              Dùng DeepSeek (Recommended)
+            </button>
+          </footer>
+        </AccessibleDialog>
+      </div>,
+      document.body
+    )}
+    {severeWarningMessage && typeof document !== "undefined" && createPortal(
+      <div className="custody-modal-overlay" onClick={() => setSevereWarningMessage(null)}>
+        <AccessibleDialog
+          className="custody-modal sensitive-doc-dialog"
+          aria-labelledby="severe-warning-title"
+          aria-describedby="severe-warning-desc"
+          onDismiss={() => setSevereWarningMessage(null)}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <header className="custody-modal__header">
+            <span className="modal-badge" style={{ backgroundColor: "#fee2e2", color: "#b91c1c" }}>
+              <ShieldAlert size={24} />
+            </span>
+            <div style={{ flex: 1 }}>
+              <h2 id="severe-warning-title" style={{ margin: 0, fontSize: "1.15rem", fontWeight: 700, color: "#991b1b" }}>
+                Cảnh báo nội dung vi phạm
+              </h2>
+            </div>
+            <button type="button" className="close-btn" aria-label="Đóng thông báo" onClick={() => setSevereWarningMessage(null)}>
+              <X size={20} />
+            </button>
+          </header>
+          <div id="severe-warning-desc" style={{ padding: "0.75rem 0 1rem", lineHeight: 1.6, color: "#334155", fontSize: "0.95rem" }}>
+            <p style={{ margin: 0 }}>{severeWarningMessage}</p>
+          </div>
+          <footer className="custody-modal-actions" style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button type="button" className="primary-button" onClick={() => setSevereWarningMessage(null)}>
+              Tôi đã hiểu
+            </button>
+          </footer>
+        </AccessibleDialog>
+      </div>,
+      document.body
+    )}
   </form>;
 }

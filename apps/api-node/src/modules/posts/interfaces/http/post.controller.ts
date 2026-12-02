@@ -11,6 +11,7 @@ import {
   listMatchesQuerySchema,
   listOwnPostsQuerySchema,
   listPostsQuerySchema,
+  listManagedPostsQuerySchema,
   mediaParamSchema,
   matchFeedbackSchema,
   matchParamSchema,
@@ -34,6 +35,10 @@ export function createPostController({ postService, geminiImageService, illustra
     return [...(request.files.files ?? []), ...(request.files.file ?? [])];
   }
   const postController = {
+    async listManagedPosts(request: Request, response: Response) {
+      response.setHeader("Cache-Control", "private, no-store");
+      response.json(await postService.listBoard(listManagedPostsQuerySchema.parse(request.query), request.auth));
+    },
     async illustrationState(request: Request, response: Response) {
       response.setHeader("Cache-Control", "private, no-store");
       response.json(await illustrations.state(request.auth!.sub));
@@ -108,6 +113,20 @@ export function createPostController({ postService, geminiImageService, illustra
 
     async createPost(request: Request, response: Response) {
       response.status(201).json(await postService.createPost(request.auth!.sub, createPostSchema.parse(request.body), request.auth!));
+    },
+
+    async submitPost(request: Request, response: Response) {
+      const files = uploadedAnalysisFiles(request);
+      let rawPayload: unknown = request.body;
+      if (request.body && typeof request.body.payload === "string") {
+        try {
+          rawPayload = JSON.parse(request.body.payload);
+        } catch {
+          throw new HttpError(400, "Dữ liệu bài đăng không hợp lệ.");
+        }
+      }
+      const input = createPostSchema.parse(rawPayload);
+      response.status(201).json(await postService.submitPostWithMedia(request.auth!.sub, input, files, request.auth!));
     },
 
     async updatePost(request: Request, response: Response) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Bot, CheckCircle2, Eye, ImagePlus, Info, LoaderCircle, ScanLine, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
+import { CheckCircle2, Eye, ImagePlus, Info, LoaderCircle, ScanLine, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import { api, ApiError, type ClaimHistoryResponse, type ClaimStatus, type CustodyIntakeContext, type CustodyRequest, type DamageAnalysisResult, type WarehouseCatalog, type WarehouseConversationExtraction, type WarehouseItem } from "../services/api";
 import { WarehouseImageGallery, WarehouseImageView } from "./warehouse-images";
 import { WarehouseConversationChat } from "./warehouse-conversation-chat";
@@ -446,13 +446,9 @@ export function WarehouseIntakeDialog({ request, catalog, onClose, onReceived }:
               </section>
             )}
 
-            <section className="intake-card">
-              <h4 className="intake-card__title">
-                <span className="intake-card__icon"><Bot size={16} /></span>
-                Trợ lý AI đối chiếu tại quầy
-              </h4>
+            <div className="intake-ai-floating">
               <WarehouseConversationChat mode="INTAKE" intakeKind={request ? "CUSTODY_REQUEST" : "WALK_IN"} onExtraction={applyConversationExtraction} onImagesSelected={files => void upload(files)} disabled={Boolean(busy) || loading} allowImages={true} />
-            </section>
+            </div>
           </div>
 
           {/* CỘT PHẢI: FORM NHẬP HỒ SƠ KHO */}

@@ -428,6 +428,7 @@ export function createPostRepository(pool: SqlExecutor) {
       id: string;
       userId: string;
       type: PostType;
+      status?: PostStatus;
       visibilityMode: VisibilityMode;
       title: string;
       titleNormalized: string;
@@ -451,9 +452,9 @@ export function createPostRepository(pool: SqlExecutor) {
         description, description_normalized, category_id, area_id, building_id,
         room_text, custom_location, contact_info, lost_found_at, lost_found_end_at, handover_point_id, expires_at,
         image_embedding
-      ) VALUES (?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          input.id, input.userId, input.type, input.visibilityMode, input.title, input.titleNormalized,
+          input.id, input.userId, input.type, input.visibilityMode, input.status ?? "OPEN", input.title, input.titleNormalized,
           input.description, input.descriptionNormalized, input.categoryId, input.areaId ?? null,
           input.buildingId ?? null, input.roomText ?? null, input.customLocation ?? null,
           input.contactInfo, input.lostFoundAt, input.lostFoundEndAt ?? null, input.handoverPointId ?? null, input.expiresAt,

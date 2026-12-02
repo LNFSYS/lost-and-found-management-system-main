@@ -1,10 +1,11 @@
-import { ArrowLeft, FileText, FolderTree, Handshake, History, MapPinned, Power, Radar, Settings2, ShieldCheck, UsersRound, Warehouse } from "lucide-react";
+import { FileText, FolderTree, Handshake, History, MapPinned, Power, Radar, Settings2, ShieldCheck, UsersRound, Warehouse } from "lucide-react";
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/auth-context";
 import { useNetworkStatus } from "../hooks/use-network-status";
 
 export const adminTabs = [
   { id: "operations", label: "Vận hành", icon: ShieldCheck },
+  { id: "posts", label: "Quản lý bài viết", icon: FileText },
   { id: "radar", label: "Radar Điểm nóng", icon: Radar },
   { id: "moderation", label: "Moderation", icon: FileText },
   { id: "users", label: "Người dùng", icon: UsersRound },
@@ -28,7 +29,7 @@ export function AdminLayout() {
   const isAdmin = Boolean(user?.roles.includes("ADMIN"));
   const isStaff = Boolean(user?.roles.includes("STAFF"));
   const tabsForUser = isAdmin || isStaff
-    ? adminTabs.filter(tab => isAdmin || tab.id !== "users")
+    ? adminTabs.filter(tab => tab.id !== "configs" && (isAdmin || tab.id !== "users"))
     : [];
   const activeTab = location.pathname === "/admin" ? selectedAdminTab(searchParams.get("tab")) : null;
 
@@ -54,10 +55,7 @@ export function AdminLayout() {
     <main className="admin-main">
       <header className="admin-workspace-bar">
         <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-          <NavLink to="/home" className="admin-home-link" title="Về trang chủ" style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "0.82rem", color: "#64748b", textDecoration: "none", padding: "4px 8px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#f8fafc" }}>
-            <ArrowLeft size={15} />
-            <span>Về trang chủ</span>
-          </NavLink>
+
           <span><ShieldCheck size={17} /> {isAdmin ? "Quản trị" : "Nội bộ"}</span>
         </div>
       </header>

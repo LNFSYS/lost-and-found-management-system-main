@@ -37,6 +37,7 @@ export function createAdminRoutes({ adminCatalogController, adminReportingContro
   }
   const requireAdmin = requireAnyRole("ADMIN");
   adminRoutes.use(requireAuth, requireAnyRole("ADMIN", "STAFF"));
+  adminRoutes.patch("/posts/:id/moderation", (req, res, next) => adminReportingController.moderatePost(req, res).catch(next));
   adminRoutes.get("/catalog", (req, res, next) => adminCatalogController.getCatalog(req, res).catch(next));
   adminRoutes.get("/reports", (req, res, next) => adminReportingController.listReports(req, res).catch(next));
   adminRoutes.get("/reports/:id", (req, res, next) => adminReportingController.getReportDetail(req, res).catch(next));

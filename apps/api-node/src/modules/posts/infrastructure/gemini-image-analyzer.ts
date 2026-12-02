@@ -65,7 +65,7 @@ export function createGeminiImageAnalyzer(options: { apiKey: string | null; mode
 
       if (!response.ok) {
         const providerError = await response.json().catch(() => null) as {
-          error?: { status?: string; };
+          error?: { status?: string; message?: string; };
         } | null;
         console.warn("Gemini image analysis request failed", {
           status: response.status,
@@ -75,7 +75,17 @@ export function createGeminiImageAnalyzer(options: { apiKey: string | null; mode
         if (response.status === 404) {
           throw new AppError("unavailable", "Mô hình phân tích ảnh hiện không khả dụng. Vui lòng liên hệ quản trị viên để kiểm tra GEMINI_MODEL.");
         }
-        if (response.status === 429) throw new AppError("rate_limited", "Dịch vụ phân tích ảnh đang quá tải. Vui lòng thử lại sau.");
+        const quotaExhausted = response.status === 429
+          || providerError?.error?.status === "RESOURCE_EXHAUSTED"
+          || /quota|rate.?limit|resource_exhausted/i.test(providerError?.error?.message ?? "");
+        if (quotaExhausted) {
+          throw new AppError(
+            "rate_limited",
+            "Gemini hiện đã hết lượt sử dụng hoặc đang quá tải. Vui lòng chuyển sang sử dụng DeepSeek (Recommended) để phân tích ảnh.",
+            undefined,
+            "GEMINI_QUOTA_EXCEEDED"
+          );
+        }
         if (response.status === 401 || response.status === 403) {
           throw new AppError("unavailable", "Cấu hình Gemini API chưa hợp lệ. Vui lòng liên hệ quản trị viên.");
         }
