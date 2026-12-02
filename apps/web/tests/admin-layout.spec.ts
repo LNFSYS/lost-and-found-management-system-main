@@ -16,7 +16,7 @@ const adminSession = {
   }
 };
 
-test("admin login opens the dedicated sidebar workspace", async ({ page }) => {
+test("admin login opens the internal workspace", async ({ page }) => {
   await page.route("**/api/**", route => route.fulfill({ json: { items: [], total: 0, unreadTotal: 0 } }));
   await page.route("**/api/auth/refresh", (route) => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ message: "No session" }) }));
   await page.route("**/api/auth/login", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(adminSession) }));
@@ -32,7 +32,7 @@ test("admin login opens the dedicated sidebar workspace", async ({ page }) => {
   await page.getByLabel("Mật khẩu").fill("Password123!");
   await page.getByRole("button", { name: /Đăng nhập/ }).click();
 
-  await expect(page).toHaveURL(/\/admin$/);
+  await expect(page).toHaveURL(/\/admin\/staff$/);
   await expect(page.getByText("LNFS Admin")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Chức năng quản trị" })).toBeVisible();
   await expect(page.locator(".topbar")).toHaveCount(0);

@@ -28,11 +28,9 @@ export function LoginPage() {
     setPending(true);
     try {
       const user = await login(email, password);
-      const destination = user.roles.includes("ADMIN")
-        ? "/admin"
-        : user.roles.includes("STAFF")
-          ? "/admin/staff"
-          : (routeState?.from ?? "/home");
+      const destination = user.roles.some(role => role === "ADMIN" || role === "STAFF")
+        ? "/admin/staff"
+        : (routeState?.from ?? "/home");
       navigate(destination, { replace: true });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Không thể đăng nhập");
