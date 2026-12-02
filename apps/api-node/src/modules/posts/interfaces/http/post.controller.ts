@@ -115,6 +115,20 @@ export function createPostController({ postService, geminiImageService, illustra
       response.status(201).json(await postService.createPost(request.auth!.sub, createPostSchema.parse(request.body), request.auth!));
     },
 
+    async submitPost(request: Request, response: Response) {
+      const files = uploadedAnalysisFiles(request);
+      let rawPayload: unknown = request.body;
+      if (request.body && typeof request.body.payload === "string") {
+        try {
+          rawPayload = JSON.parse(request.body.payload);
+        } catch {
+          throw new HttpError(400, "Dữ liệu bài đăng không hợp lệ.");
+        }
+      }
+      const input = createPostSchema.parse(rawPayload);
+      response.status(201).json(await postService.submitPostWithMedia(request.auth!.sub, input, files, request.auth!));
+    },
+
     async updatePost(request: Request, response: Response) {
       response.json(await postService.updatePost(routeId(request), request.auth!.sub, updatePostSchema.parse(request.body), request.auth!));
     },

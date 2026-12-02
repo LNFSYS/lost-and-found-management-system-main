@@ -1188,7 +1188,13 @@ function normalizeSession(session: SessionResponse): SessionResponse {
 
 export class ApiError extends Error {
   readonly retryAt: number;
-  constructor(message: string, public readonly status: number, public readonly fieldErrors: Record<string, string[]> = {}, retryAfterMs = 0) {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly fieldErrors: Record<string, string[]> = {},
+    retryAfterMs = 0,
+    public readonly apiCode?: string
+  ) {
     super(message);
     this.name = "ApiError";
     this.retryAt = Date.now() + Math.max(0, retryAfterMs);
@@ -1236,14 +1242,19 @@ async function raw<T>(path: string, init: RequestInit = {}, retry = true): Promi
     if (session) return raw<T>(path, init, false);
   }
   if (!response.ok) {
-    const payload = await response.json().catch(() => ({})) as { message?: string; errors?: Record<string, unknown> };
+    const payload = await response.json().catch(() => ({})) as { code?: string; message?: string; errors?: Record<string, unknown> };
+    const apiCode = typeof payload.code === "string" ? payload.code : undefined;
     const fieldErrors: Record<string, string[]> = {};
     if (payload.errors && typeof payload.errors === "object") {
       for (const [field, messages] of Object.entries(payload.errors)) {
         if (Array.isArray(messages)) fieldErrors[field] = messages.filter((message): message is string => typeof message === "string");
       }
     }
-    throw new ApiError(payload.message ?? "Yêu cầu không thành công", response.status, fieldErrors, retryAfterMs(response.headers.get("retry-after")));
+    if (response.status === 403 && apiCode === "ACCOUNT_BANNED" && typeof window !== "undefined") {
+      invalidateSession();
+      window.dispatchEvent(new CustomEvent("lnfs:account-banned", { detail: { message: payload.message } }));
+    }
+    throw new ApiError(payload.message ?? "Yêu cầu không thành công", response.status, fieldErrors, retryAfterMs(response.headers.get("retry-after")), apiCode);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -1392,7 +1403,13 @@ export const api = {
   deletePost: (postId: string) => raw<void>(`/posts/${postId}`, { method: "DELETE" }),
   getPostMedia: (path: string) => mediaBlob(path),
   createPost: (payload: CreatePostPayload) => raw<CreatedPost>("/posts", { method: "POST", body: JSON.stringify(payload) }),
-  analyzePostImage: (type: "LOST" | "FOUND", files: File[], provider?: "gemini" | "qwen" | "deepseek", signal?: AbortSignal) => {
+  submitPostWithMedia: (payload: CreatePostPayload, files: File[]) => {
+    const form = new FormData();
+    form.append("payload", JSON.stringify(payload));
+    files.forEach((file) => form.append("files", file));
+    return raw<CreatedPost>("/posts/submit", { method: "POST", body: form });
+  },
+  analyzePostImage: (type: "LOST" | "FOUND", files: File[], provider?: "gemini" | "deepseek", signal?: AbortSignal) => {
     const form = new FormData();
     form.append("type", type);
     if (provider) form.append("provider", provider);

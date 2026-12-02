@@ -80,6 +80,7 @@ export function createPostRoutes({ postController, auth }: {
   postRoutes.post("/illustrations", requireAuth, illustrationLimit, (req, res, next) => postController.generateIllustration(req, res).catch(next));
   postRoutes.get("/illustrations/:id/image", requireAuth, (req, res, next) => postController.illustrationImage(req, res).catch(next));
   postRoutes.post("/analyze-image", requireAuth, imageAnalysisLimit, uploadAnalysisImages, (req, res, next) => postController.analyzeImage(req, res).catch(next));
+  postRoutes.post("/submit", requireAuth, postCreateLimit, uploadAnalysisImages, (req, res, next) => postController.submitPost(req, res).catch(next));
   postRoutes.post("/", requireAuth, postCreateLimit, (req, res, next) => postController.createPost(req, res).catch(next));
   postRoutes.get("/:id/matches", requireAuth, (req, res, next) => postController.listMatches(req, res).catch(next));
   postRoutes.post("/:id/matches/recalculate", requireAuth, matchingRecalculationLimit, (req, res, next) => postController.recalculateMatches(req, res).catch(next));

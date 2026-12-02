@@ -50,6 +50,7 @@ export interface PostRepository {
     id: string;
     userId: string;
     type: PostType;
+    status?: PostStatus;
     visibilityMode: VisibilityMode;
     title: string;
     titleNormalized: string;

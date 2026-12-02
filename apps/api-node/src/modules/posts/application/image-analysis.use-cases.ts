@@ -12,7 +12,7 @@ import { AppError } from "../../../shared/domain/app-error.js";
 import { validateImageUpload } from "../../../shared/domain/media.js";
 
 import { matchSuggestedCategory } from "../domain/image-category.js";
-import { sentenceCase } from "../domain/qwen-description.js";
+import { sentenceCase } from "../domain/image-description.js";
 
 const MAX_ANALYSIS_IMAGES = 5;
 
@@ -33,12 +33,17 @@ export interface PostImageAnalysisResult {
   imageEmbedding?: number[] | null;
 }
 
-export function createImageAnalysisUseCases({ postRepository, analyzer: defaultAnalyzer, analyzers, moderator }: { postRepository: Pick<PostRepository, "getFormCatalog">; analyzer: ImageAnalyzer; moderator?: ImageModerator; analyzers?: Partial<Record<"gemini" | "qwen" | "deepseek", ImageAnalyzer>>; }) {
+export function createImageAnalysisUseCases({ postRepository, analyzer: defaultAnalyzer, analyzers, moderator }: {
+  postRepository: Pick<PostRepository, "getFormCatalog">;
+  analyzer: ImageAnalyzer;
+  moderator?: ImageModerator;
+  analyzers?: Partial<Record<"gemini" | "deepseek", ImageAnalyzer>>;
+}) {
 
   const useCases = {
-    async analyzePostImages(files: ImageUpload[], type: AnalyzePostImageInput["type"], provider?: "gemini" | "qwen" | "deepseek", signal?: AbortSignal): Promise<PostImageAnalysisResult> {
+    async analyzePostImages(files: ImageUpload[], type: AnalyzePostImageInput["type"], provider?: "gemini" | "deepseek", signal?: AbortSignal): Promise<PostImageAnalysisResult> {
       const analyzer = provider ? analyzers?.[provider] : defaultAnalyzer;
-      if (!analyzer) throw new AppError("unavailable", `Dịch vụ ${provider === "deepseek" ? "DeepSeek" : provider === "qwen" ? "Qwen" : "Gemini"} chưa được cấu hình.`);
+      if (!analyzer) throw new AppError("unavailable", `Dịch vụ ${provider === "deepseek" ? "DeepSeek" : "Gemini"} chưa được cấu hình.`);
       if (!files.length) throw new AppError("bad_request", "Cần gửi ít nhất một ảnh để phân tích.");
       if (files.length > MAX_ANALYSIS_IMAGES) {
         throw new AppError("bad_request", `Chỉ được phân tích tối đa ${MAX_ANALYSIS_IMAGES} ảnh trong một lần.`);
@@ -48,7 +53,7 @@ export function createImageAnalysisUseCases({ postRepository, analyzer: defaultA
       if (totalBytes > MAX_ANALYSIS_TOTAL_BYTES) {
         throw new AppError("payload_too_large", "Tổng dung lượng ảnh phân tích không được vượt quá 14 MB.");
       }
-      const admission = await moderator?.assertAllowed(files, signal);
+      const admission = await moderator?.assertAllowed(files, signal, { mode: "analyze" });
       if (admission?.sensitiveDocument) {
         throw new AppError("invalid_input", "Giấy tờ và thẻ không được tạo mô tả bằng AI. Bạn vẫn có thể chọn danh mục, nhập mô tả chung và đăng bài để Staff/Admin tiếp nhận.");
       }
@@ -68,8 +73,8 @@ export function createImageAnalysisUseCases({ postRepository, analyzer: defaultA
         confidence: result.confidence,
         confidence_source: result.confidence_source ?? (result.confidence === null ? "unavailable" : "provider"),
         warnings: result.warnings,
-        assistedBy: analyzer.model.toLowerCase().includes("deepseek") ? "DeepSeek image understanding (Vilao)" : analyzer.model.startsWith("Qwen") ? "Qwen image understanding (local)"
-          : analyzer.model.includes("local") ? "DINOv2 + EasyOCR AI (local)" : "Gemini image understanding",
+        assistedBy: analyzer.model.toLowerCase().includes("deepseek") ? "DeepSeek image understanding (Vilao)"
+          : analyzer.model.includes("local") ? "DINOv2 AI (local)" : "Gemini image understanding",
         model: analyzer.model,
         imageCount: files.length,
         imageEmbedding: result.imageEmbedding ?? null
