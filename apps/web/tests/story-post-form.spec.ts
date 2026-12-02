@@ -428,7 +428,7 @@ for (const type of ["LOST", "FOUND"] as const) {
       await expect(form.locator(".story-image-analysis-actions p")).toContainText("Chọn Gemini hoặc DeepSeek (Recommended)");
       const analysisHint = form.locator(".story-image-analysis-hint");
       await expect(analysisHint).toBeInViewport({ ratio: 1 });
-      await expect(analysisHint).toHaveText("Chọn một trong hai nút để tự động điền thông tin từ ảnh.");
+      await expect(analysisHint).toHaveText("Chọn một trong các nút để tự động điền thông tin từ ảnh.");
       expect(await form.evaluate((element) => {
         const uploadRect = element.querySelector(".story-image-drop")!.getBoundingClientRect();
         const actionsRect = element.querySelector(".story-image-analysis-actions")!.getBoundingClientRect();

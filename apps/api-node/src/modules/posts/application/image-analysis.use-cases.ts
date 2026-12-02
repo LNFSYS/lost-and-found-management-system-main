@@ -55,15 +55,7 @@ export function createImageAnalysisUseCases({ postRepository, analyzer: defaultA
       }
       const admission = await moderator?.assertAllowed(files, signal, { mode: "analyze" });
       if (admission?.sensitiveDocument) {
-        // No downstream OCR/description request for an admitted redacted document.
-        return {
-          title: "Giấy tờ cá nhân đã che thông tin",
-          description: "Giấy tờ cá nhân. Thông tin định danh đã được che; vui lòng chọn loại giấy tờ và xác minh riêng với Staff.",
-          suggestedCategory: null, visualAttributes: [], visibleText: [], confidence: null,
-          confidence_source: "unavailable", warnings: ["Không trích xuất thông tin cá nhân từ giấy tờ. Hãy chọn danh mục thủ công."],
-          assistedBy: "Kiểm tra giấy tờ riêng tư", model: "privacy-gate", imageCount: files.length,
-          imageEmbedding: null
-        };
+        throw new AppError("invalid_input", "Giấy tờ và thẻ không được tạo mô tả bằng AI. Bạn vẫn có thể chọn danh mục, nhập mô tả chung và đăng bài để Staff/Admin tiếp nhận.");
       }
       const catalog = await postRepository.getFormCatalog();
       const leafCategories = catalog.categories.filter((category) => category.parentId !== null);

@@ -143,6 +143,9 @@ const baseListPostsObject = z.object({
 });
 
 export const listPostsQuerySchema = baseListPostsObject.transform(resolveQueryAlias);
+export const listManagedPostsQuerySchema = baseListPostsObject.extend({
+  status: z.enum(["OPEN", "MATCHED", "RESOLVED", "CLOSED", "EXPIRED", "HIDDEN"]).optional()
+}).transform(resolveQueryAlias);
 
 export const listOwnPostsQuerySchema = baseListPostsObject.extend({
   status: ownerStatus.optional()

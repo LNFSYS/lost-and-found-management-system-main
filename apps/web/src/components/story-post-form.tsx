@@ -124,8 +124,6 @@ export function StoryPostForm({
   const [mainCategoryId, setMainCategoryId] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [draft, setDraft] = useState<DraftState>(() => newDraft(defaultContact));
-  const [sensitiveConfirmed, setSensitiveConfirmed] = useState(false);
-  const [showSensitiveConfirm, setShowSensitiveConfirm] = useState(false);
 
   const isSensitiveCandidate = useMemo(() => {
     return files.some((f) => /cccd|cmnd|the[-_ ]?sv|student|atm|gplx|passport|can[-_ ]?cuoc/i.test(f.name))
@@ -194,8 +192,6 @@ export function StoryPostForm({
     setAnalysis(null);
     setError("");
     setFiles([]);
-    setSensitiveConfirmed(false);
-    setShowSensitiveConfirm(false);
     setIllustrationId(null);
     setIllustrationDraftId(null);
     setAreaId("");
@@ -250,9 +246,9 @@ export function StoryPostForm({
       setError("Bạn đang offline. Phân tích ảnh cần kết nối mạng và chưa được gửi.");
       return;
     }
-    if (isSensitiveCandidate && !sensitiveConfirmed) {
-      setShowSensitiveConfirm(true);
-      setError("Ảnh hoặc bài đăng có thể chứa giấy tờ tùy thân. Vui lòng xác nhận bạn đã che mờ các thông tin định danh cá nhân nhạy cảm trước khi gửi phân tích AI.");
+    if (isSensitiveCandidate) {
+
+      setError("Giấy tờ và thẻ không được tạo mô tả bằng AI. Bạn vẫn có thể chọn danh mục, nhập mô tả chung và đăng bài để Staff/Admin tiếp nhận.");
       return;
     }
     const controller = new AbortController();
@@ -442,29 +438,10 @@ export function StoryPostForm({
         </button>)}
         <p>Chọn Gemini hoặc DeepSeek (Recommended) để gợi ý tên, mô tả và danh mục từ ảnh. Bạn có thể thử lần lượt các model trên cùng bộ ảnh.</p>
       </div>
-      {(isSensitiveCandidate || showSensitiveConfirm) && (
-        <div style={{ backgroundColor: "#fef3c7", border: "1px solid #fde68a", borderRadius: "8px", padding: "0.75rem 1rem", marginTop: "0.75rem" }}>
-          <p style={{ margin: "0 0 0.5rem 0", color: "#92400e", fontSize: "0.875rem", fontWeight: 600 }}>
-            Cảnh báo bảo mật thông tin cá nhân (S1/S2):
-          </p>
-          <label style={{ display: "flex", alignItems: "flex-start", gap: "0.5rem", fontSize: "0.85rem", color: "#78350f", cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={sensitiveConfirmed}
-              onChange={(e) => {
-                setSensitiveConfirmed(e.target.checked);
-                if (e.target.checked) setError("");
-              }}
-              style={{ marginTop: "2px" }}
-            />
-             <span>Tôi đã che kín thông tin cá nhân, ảnh chân dung, chữ ký, ngày tháng và QR/barcode. Với thẻ ngân hàng, tôi đã che cả tên chủ thẻ, toàn bộ số thẻ/tài khoản và CVV/CVC. Tôi không gửi PIN, OTP hoặc mật khẩu.</span>
-          </label>
-        </div>
-      )}
       <div className="story-image-analysis-copy">
-        <p className="story-image-analysis-hint">Chọn một trong hai nút để tự động điền thông tin từ ảnh.</p>
+        <p className="story-image-analysis-hint">Chọn một trong các nút để tự động điền thông tin từ ảnh.</p>
         <p className="story-image-analysis-warning" style={{ color: "#92400e", backgroundColor: "#fffbeb", border: "1px solid #fef3c7", padding: "0.5rem 0.75rem", borderRadius: "6px", fontSize: "0.85rem", marginTop: "0.5rem" }}>
-          <strong>Lưu ý bảo mật:</strong> Chỉ gửi giấy tờ/thẻ ngân hàng đã che kín thông tin cá nhân, số thẻ/tài khoản, ngày tháng, CVV/CVC, chữ ký và QR/barcode. Không gửi PIN, OTP hoặc mật khẩu. Ảnh được gửi tới dịch vụ AI bên ngoài để kiểm duyệt khi tính năng này được bật. Nếu không muốn gửi ảnh, hãy nhập mô tả chung bằng tay và đăng không kèm ảnh.
+          <strong>Lưu ý bảo mật:</strong> Giấy tờ và thẻ vẫn được đăng để Staff/Admin tiếp nhận, nhưng không hỗ trợ tạo mô tả bằng AI. Hãy chọn danh mục và nhập mô tả chung, không ghi số giấy tờ, số thẻ, PIN, OTP hoặc mật khẩu. Khi bấm phân tích, ảnh được gửi tới dịch vụ AI bên ngoài để kiểm duyệt nếu tính năng này được bật, kể cả khi chọn Qwen.
         </p>
         <p className="story-image-analysis-note"><strong>Lưu ý:</strong> Thông tin điền sẵn từ ảnh chỉ mang tính tham khảo, không đảm bảo chính xác 100%. Vui lòng kiểm tra kỹ và chỉnh sửa trước khi đăng.</p>
       </div>
@@ -480,6 +457,7 @@ export function StoryPostForm({
       </div>
     </div>}
 
+    {error && <div className="story-form-message is-error" role="alert">{error}</div>}
     <div className="story-form-fields">
       <label className="story-field story-field--wide">
         <span>Tên vật phẩm</span>
@@ -555,7 +533,6 @@ export function StoryPostForm({
       <input type="checkbox" checked={draft.privateDetails} onChange={(event) => updateDraft("privateDetails", event.target.checked)} />
       <span><ShieldCheck /><strong>Giữ chi tiết nhạy cảm ở chế độ riêng tư</strong><small>Người xem công khai chỉ thấy thông tin cơ bản; chi tiết hỗ trợ xác minh được bảo vệ.</small></span>
     </label>}
-    {error && <div className="story-form-message is-error">{error}</div>}
     <div className="story-post-form__footer">
       <span><Camera /> Ảnh và nội dung chỉ được đăng sau khi bạn xác nhận</span>
       <button type="submit" disabled={!online || submitting || analyzing || generatingIllustration || !catalog}>

@@ -18,6 +18,10 @@ export const statisticsExportFormatSchema = z.enum(["CSV", "JSON"]);
 export const statisticsExportSectionSchema = z.enum(["overview", "trends", "statusBreakdown"]);
 
 export const adminReportIdParamSchema = z.object({ id: uuid });
+export const moderatePostSchema = z.object({
+  actionType: z.enum(["HIDE_POST", "DELETE_POST"]),
+  reason: z.string().trim().min(3).max(255)
+}).strict();
 
 export const listModerationReportsQuerySchema = z.object({
   q: z.string().trim().max(120).optional(),

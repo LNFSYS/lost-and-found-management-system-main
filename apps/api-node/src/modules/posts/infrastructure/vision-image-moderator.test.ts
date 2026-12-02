@@ -91,17 +91,14 @@ test("safe item accepted; every image inspected independently", async () => {
   assert.equal(calls, 2);
 });
 
-for (const reason of ["redacted_document", "redacted_bank_card"]) test(`${reason} yields a generic draft without sending to any description provider`, async () => {
+for (const reason of ["redacted_document", "redacted_bank_card"]) test(`${reason} blocks description even when redacted, for all providers`, async () => {
   const analyzer = { model: "test", analyze: async () => { assert.fail("No document OCR or description call"); } };
   const service = createImageAnalysisUseCases({ analyzer, analyzers: { gemini: analyzer, deepseek: analyzer },
     postRepository: { getFormCatalog: async () => { assert.fail("No catalog required for privacy draft"); } },
     moderator: createVisionImageModerator({ ...options, request: async () => response("allow", reason) })
   });
   for (const provider of ["gemini", "deepseek"] as const) {
-    const result = await service.analyzePostImages([file], "FOUND", provider);
-    assert.equal(result.title, "Giấy tờ cá nhân đã che thông tin");
-    assert.deepEqual(result.visibleText, []);
-    assert.equal(result.imageEmbedding, null);
+    await assert.rejects(service.analyzePostImages([file], "FOUND", provider), { code: "invalid_input" });
   }
 });
 
