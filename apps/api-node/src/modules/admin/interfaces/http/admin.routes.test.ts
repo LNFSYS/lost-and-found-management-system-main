@@ -37,6 +37,7 @@ test("admin routes enforce strict ADMIN vs STAFF RBAC", async () => {
   } as unknown as AdminCatalogController;
 
   const dummyReporting = {
+    moderatePost: async (_req: any, res: any) => res.status(204).end(),
     listReports: async (_req: any, res: any) => res.json({ ok: true }),
     getReportDetail: async (_req: any, res: any) => res.json({ ok: true }),
     reviewReport: async (_req: any, res: any) => res.json({ ok: true }),
@@ -79,6 +80,11 @@ test("admin routes enforce strict ADMIN vs STAFF RBAC", async () => {
   try {
     const staffToken = makeAccessToken(["STAFF"]);
     const adminToken = makeAccessToken(["ADMIN"]);
+    for (const [token, expected] of [[staffToken, 204], [adminToken, 204], [makeAccessToken(["STUDENT"]), 403]] as const) {
+      const result = await fetch(`${baseUrl}/posts/123/moderation`, { method: "PATCH", headers: { authorization: `Bearer ${token}` } });
+      assert.equal(result.status, expected);
+    }
+    assert.equal((await fetch(`${baseUrl}/posts/123/moderation`, { method: "PATCH" })).status, 401);
 
     // 1. Staff can view reports, catalog and KPIs
     const staffGetReports = await fetch(`${baseUrl}/reports`, { headers: { authorization: `Bearer ${staffToken}` } });

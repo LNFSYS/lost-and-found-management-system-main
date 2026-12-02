@@ -72,6 +72,7 @@ export function createPostRoutes({ postController, auth }: {
     });
   }
   postRoutes.get("/", optionalAuth, (req, res, next) => postController.listBoard(req, res).catch(next));
+  postRoutes.get("/management", requireAuth, auth.requireAnyRole("ADMIN", "STAFF"), (req, res, next) => postController.listManagedPosts(req, res).catch(next));
   postRoutes.get("/catalog", optionalAuth, (req, res, next) => postController.getFormCatalog(req, res).catch(next));
   postRoutes.get("/mine", requireAuth, (req, res, next) => postController.listMine(req, res).catch(next));
   postRoutes.get("/illustrations/draft", requireAuth, (req, res, next) => postController.illustrationState(req, res).catch(next));

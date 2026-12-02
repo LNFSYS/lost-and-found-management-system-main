@@ -11,6 +11,7 @@ import {
   listMatchesQuerySchema,
   listOwnPostsQuerySchema,
   listPostsQuerySchema,
+  listManagedPostsQuerySchema,
   mediaParamSchema,
   matchFeedbackSchema,
   matchParamSchema,
@@ -34,6 +35,10 @@ export function createPostController({ postService, geminiImageService, illustra
     return [...(request.files.files ?? []), ...(request.files.file ?? [])];
   }
   const postController = {
+    async listManagedPosts(request: Request, response: Response) {
+      response.setHeader("Cache-Control", "private, no-store");
+      response.json(await postService.listBoard(listManagedPostsQuerySchema.parse(request.query), request.auth));
+    },
     async illustrationState(request: Request, response: Response) {
       response.setHeader("Cache-Control", "private, no-store");
       response.json(await illustrations.state(request.auth!.sub));

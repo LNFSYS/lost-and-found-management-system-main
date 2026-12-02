@@ -272,6 +272,16 @@ export function createAdminReportingUseCases(options: AdminReportingDependencies
   }
 
   const adminReportingService = {
+    async moderatePost(actorId: string, postId: string, input: { actionType: "HIDE_POST" | "DELETE_POST"; reason: string }) {
+      return transaction(async connection => {
+        const before = await repository.findPostTarget(postId, connection, true);
+        if (!before) throw new AppError("not_found", "Không tìm thấy bài đăng");
+        await applyAction(input.actionType, postId, connection);
+        const after = await repository.findPostTarget(postId, connection, false);
+        await recordAudit({ actorId, action: input.actionType, targetType: "POST", targetId: postId,
+          beforeState: targetAuditState(before), afterState: targetAuditState(after), reason: input.reason }, connection);
+      });
+    },
     async listReports(filters: ListModerationReportsQuery) {
       return repository.listReports(filters);
     },
