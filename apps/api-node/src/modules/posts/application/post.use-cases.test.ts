@@ -419,6 +419,55 @@ test("severe text in createPost hides post and bans user immediately", async () 
   assert.equal(banCalls[0]?.reason, "illegal_drugs");
 });
 
+for (const withMedia of [false, true]) test(`LOST creation preserves time range and ordered route with media=${withMedia}`, async () => {
+  const end = new Date("2026-09-01T10:00:00.000Z");
+  let routeSaved = false;
+  let createdId = "";
+  const service = createTestPostUseCases({
+    postRepository: {
+      ...postRepository,
+      findActiveCategory: async () => "cat-1",
+      findActiveArea: async () => "area-1",
+      createPost: async (input) => {
+        createdId = input.id;
+        assert.equal(input.status, "OPEN");
+        assert.equal(input.lostFoundEndAt, end);
+      },
+      replaceTransitLocations: async (postId, stops) => {
+        assert.equal(postId, createdId);
+        assert.deepEqual(stops.map(({ customLocation, sortOrder }) => ({ customLocation, sortOrder })), [
+          { customLocation: "Library", sortOrder: 0 },
+          { customLocation: "Canteen", sortOrder: 1 }
+        ]);
+        routeSaved = true;
+      },
+      createMedia: async () => undefined,
+      findOwnedById: async (id, userId) => post({ id, userId })
+    },
+    matchingService: { ...matchingService, runForPost: async () => ({} as any) },
+    mediaStorage: {
+      save: async (_postId, mediaId) => ({ secureUrl: `local://${mediaId}`, publicId: mediaId }),
+      resolve: async () => { throw new Error("unused"); },
+      remove: async () => undefined
+    },
+    imageModerator: { assertAllowed: async () => undefined }
+  });
+  const input = {
+    type: "LOST" as const, title: "Black wallet", description: "Black wallet lost on campus",
+    categoryId: "cat-1", areaId: "area-1", contactInfo: "0900000000",
+    lostFoundAt: new Date("2026-09-01T08:00:00.000Z"), lostFoundEndAt: end,
+    transitLocations: [{ customLocation: "Library" }, { customLocation: "Canteen" }]
+  };
+  if (withMedia) {
+    await service.submitPostWithMedia("owner-id", input, [{
+      buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), size: 6, mimetype: "image/jpeg"
+    }], viewer("owner-id"));
+  } else {
+    await service.createPost("owner-id", input, viewer("owner-id"));
+  }
+  assert.equal(routeSaved, true);
+});
+
 test("submitPostWithMedia hides post and bans user without saving offending image on severe violation", async () => {
   let createdInput: any = null;
   let savedCount = 0;

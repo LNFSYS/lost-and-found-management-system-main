@@ -533,6 +533,14 @@ export interface CreatePostPayload {
   customLocation?: string | null;
   contactInfo: string;
   lostFoundAt: string;
+  lostFoundEndAt?: string | null;
+  transitLocations?: Array<{
+    areaId?: string | null;
+    buildingId?: string | null;
+    roomText?: string | null;
+    customLocation?: string | null;
+    timeEstimateText?: string | null;
+  }>;
   handoverPointId?: string | null;
   visibilityMode?: "PUBLIC" | "PRIVATE_DETAILS";
   analysisSignals?: {
@@ -591,6 +599,16 @@ export interface PostSummary {
   };
   handoverPoint: { id: string; name: string | null; address: string | null } | null;
   lostFoundAt: string | null;
+  lostFoundEndAt?: string | null;
+  transitLocations?: Array<{
+    id: string;
+    area: { id: string; name: string | null } | null;
+    building: { id: string; name: string | null } | null;
+    roomText: string | null;
+    customLocation: string | null;
+    timeEstimateText: string | null;
+    sortOrder: number;
+  }>;
   owner: { id: string; fullName: string };
   media: Array<{ id: string; url: string; mediaKind: "ITEM" | "EVIDENCE"; isAiGenerated?: boolean }>;
   canEdit: boolean;
