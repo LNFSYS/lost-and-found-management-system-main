@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { EyeOff, Trash2, X } from "lucide-react";
+import { AccessibleDialog } from "./accessible-dialog";
 import { useSearchParams } from "react-router-dom";
 import { AdminPostDetail } from "./admin-post-detail";
 import { api, type PostSummary } from "../services/api";
@@ -73,17 +76,29 @@ export function AdminPostsPanel() {
       <label className="input-field"><span>Tìm bài viết</span><input value={query} onChange={e => setQuery(e.target.value)} maxLength={120} placeholder="Tên hoặc mô tả vật phẩm" /></label>
       <label className="input-field"><span>Trạng thái</span><select value={filters.status} onChange={e => setFilters(f => ({ ...f, status: e.target.value as PostSummary["status"], page: 1 }))}>{Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
     </form>
-    {error && <p role="alert" className="field-error">{error}</p>}
-    {action && <form className="admin-form" onSubmit={e => { e.preventDefault(); void moderate(); }}>
-      <strong>{action.type === "HIDE_POST" ? "Ẩn" : "Xóa"} bài “{action.post.title}”?</strong>
-      <label className="input-field"><span>Lý do xử lý</span><textarea value={reason} onChange={e => setReason(e.target.value)} minLength={3} maxLength={255} required disabled={busy} /></label>
-      <div className="admin-form-actions"><button type="button" className="secondary-button" disabled={busy} onClick={() => setAction(null)}>Hủy</button><button className="primary-button" disabled={busy || reason.trim().length < 3}>{busy ? "Đang xử lý…" : "Xác nhận"}</button></div>
-    </form>}
+    {error && !action && <p role="alert" className="field-error">{error}</p>}
+    {action && createPortal(<div className="post-action-overlay">
+      <AccessibleDialog className={`post-action-dialog ${action.type === "DELETE_POST" ? "is-delete" : ""}`} aria-labelledby="post-action-title" aria-describedby="post-action-description" busy={busy} onDismiss={() => setAction(null)}>
+        <header className="post-action-heading">
+          <span className="post-action-icon">{action.type === "DELETE_POST" ? <Trash2 size={24} /> : <EyeOff size={24} />}</span>
+          <div><small>QUẢN LÝ BÀI VIẾT</small><h2 id="post-action-title">{action.type === "DELETE_POST" ? "Xóa bài viết" : "Ẩn bài viết"}</h2></div>
+          <button type="button" className="post-action-close" aria-label="Đóng xác nhận" disabled={busy} onClick={() => setAction(null)}><X size={20} /></button>
+        </header>
+        <p id="post-action-description">{action.type === "DELETE_POST" ? "Kiểm tra kỹ bài viết trước khi xác nhận xóa." : "Bài viết sẽ không còn hiển thị công khai sau khi xác nhận."}</p>
+        <div className="post-action-summary"><ItemThumbnail post={action.post} /><div><strong>{action.post.title}</strong><span>Người đăng: {action.post.owner.fullName}</span></div></div>
+        <form onSubmit={e => { e.preventDefault(); void moderate(); }}>
+          <label className="input-field"><span>Lý do xử lý</span><textarea value={reason} onChange={e => setReason(e.target.value)} minLength={3} maxLength={255} required disabled={busy} rows={4} placeholder="Ví dụ: Bài đăng trùng lặp hoặc thông tin không phù hợp…" aria-describedby="post-action-hint" /></label>
+          <div className="post-action-hint" id="post-action-hint"><span>Lý do được lưu trong nhật ký · Tối thiểu 3 ký tự</span><span>{reason.length}/255</span></div>
+          {error && <p role="alert" className="post-action-error">{error}</p>}
+          <footer className="post-action-footer"><button type="button" className="secondary-button" disabled={busy} onClick={() => setAction(null)}>Hủy</button><button className="post-action-confirm" disabled={busy || reason.trim().length < 3}>{busy ? "Đang xử lý…" : "Xác nhận"}</button></footer>
+        </form>
+      </AccessibleDialog>
+    </div>, document.body)}
     {loading ? <p role="status">Đang tải bài viết…</p> : <>
       <div className="admin-user-table-wrap"><table className="admin-user-table"><thead><tr><th>Bài viết</th><th>Người đăng</th><th>Loại / trạng thái</th><th>Thao tác</th></tr></thead><tbody>
         {items.map(post => <tr key={post.id}><td><div className="admin-post-item"><ItemThumbnail post={post} /><div><button className="admin-post-detail-link" onClick={() => selectPost(post.id)}>{post.title}</button><small style={{ display: "block" }}>{post.category?.name}</small></div></div></td><td>{post.owner.fullName}</td><td>{post.type === "LOST" ? "Báo mất" : "Nhặt được"} · {statuses[post.status]}</td><td>
-          {post.status !== "HIDDEN" && <button className="secondary-button" disabled={busy} onClick={() => { setAction({ post, type: "HIDE_POST" }); setReason(""); }}>Ẩn</button>}
-          <button className="secondary-button" disabled={busy} onClick={() => { setAction({ post, type: "DELETE_POST" }); setReason(""); }}>Xóa</button>
+          {post.status !== "HIDDEN" && <button className="secondary-button" disabled={busy} onClick={() => { setAction({ post, type: "HIDE_POST" }); setReason(""); setError(""); }}>Ẩn</button>}
+          <button className="secondary-button" disabled={busy} onClick={() => { setAction({ post, type: "DELETE_POST" }); setReason(""); setError(""); }}>Xóa</button>
         </td></tr>)}
         {!items.length && <tr><td colSpan={4}>Không có bài viết phù hợp.</td></tr>}
       </tbody></table></div>

@@ -77,6 +77,8 @@ for (const role of ["ADMIN", "STAFF"]) test(`${role} manages posts from operatio
   await searchRequest;
   await expect(page.getByRole("button", { name: "Ẩn", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Ẩn", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Ẩn bài viết" })).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Xác nhận", exact: true })).toBeDisabled();
   await page.getByLabel("Lý do xử lý").fill("Bài đăng trùng lặp");
   await page.getByRole("button", { name: "Xác nhận", exact: true }).click();
   await expect.poll(() => payload).toEqual({ actionType: "HIDE_POST", reason: "Bài đăng trùng lặp" });
