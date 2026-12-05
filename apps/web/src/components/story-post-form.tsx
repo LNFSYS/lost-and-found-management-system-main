@@ -1,3 +1,4 @@
+import { IncidentDateTimeField } from "./incident-date-time-field";
 import {
   CalendarRange,
   AlertTriangle,
@@ -612,15 +613,13 @@ export function StoryPostForm({
           <label className="story-field">
             <span>Từ thời điểm</span>
             <div className="story-field__control">
-              <input type="datetime-local" required max={draft.lostFoundEndAt || localDateTimeValue()} value={draft.lostFoundAt} onChange={(event) => updateDraft("lostFoundAt", event.target.value)} />
-              <span className="story-field__icon"><Clock3 /></span>
+              <IncidentDateTimeField required max={draft.lostFoundEndAt || localDateTimeValue()} value={draft.lostFoundAt} onChange={(event) => updateDraft("lostFoundAt", event.target.value)} />
             </div>
           </label>
           <label className="story-field">
             <span>Đến thời điểm</span>
             <div className="story-field__control">
-              <input type="datetime-local" required min={draft.lostFoundAt} max={localDateTimeValue()} value={draft.lostFoundEndAt} onChange={(event) => updateDraft("lostFoundEndAt", event.target.value)} />
-              <span className="story-field__icon"><Clock3 /></span>
+              <IncidentDateTimeField required min={draft.lostFoundAt} max={localDateTimeValue()} value={draft.lostFoundEndAt} onChange={(event) => updateDraft("lostFoundEndAt", event.target.value)} />
             </div>
           </label>
         </>
@@ -628,8 +627,7 @@ export function StoryPostForm({
         <label className={`story-field ${type === "LOST" ? "story-field--wide" : ""}`}>
           <span>Thời điểm {type === "LOST" ? "phát hiện bị mất" : "nhặt được"}</span>
           <div className="story-field__control">
-            <input type="datetime-local" required max={localDateTimeValue()} value={draft.lostFoundAt} onChange={(event) => updateDraft("lostFoundAt", event.target.value)} />
-            <span className="story-field__icon"><Clock3 /></span>
+            <IncidentDateTimeField required max={localDateTimeValue()} value={draft.lostFoundAt} onChange={(event) => updateDraft("lostFoundAt", event.target.value)} />
           </div>
         </label>
       )}
