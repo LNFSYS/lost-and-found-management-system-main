@@ -34,6 +34,7 @@ export type WarehouseIntakeConversationAnalysis = {
     conditionNotes: string | null;
     accessories: string | null;
     receivedQuantity: number | null;
+    receivedAt?: string | null;
   };
   accepted: boolean;
   rejectionReason: string | null;

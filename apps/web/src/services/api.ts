@@ -318,7 +318,7 @@ export type WarehouseConversationMode = "INTAKE" | "RETURN";
 export interface WarehouseConversationMessage { role: "user" | "assistant"; content: string }
 export type WarehouseIntakeConversationFields = {
   itemName: string | null; description: string | null; categoryId: string | null; areaId: string | null; buildingId: string | null;
-  roomText: string | null; finderName: string | null; finderContact: string | null; conditionNotes: string | null; accessories: string | null; receivedQuantity: number | null;
+  roomText: string | null; finderName: string | null; finderContact: string | null; conditionNotes: string | null; accessories: string | null; receivedQuantity: number | null; receivedAt?: string | null;
 };
 export type WarehouseReturnConversationFields = {
   receiverName: string | null; receiverPhone: string | null; receiverIdentity: string | null; note: string | null;
