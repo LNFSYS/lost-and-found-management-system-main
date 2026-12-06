@@ -673,3 +673,33 @@ test("updatePost hides post and bans user on severe text violation", async () =>
   assert.equal(updatedPayload?.status, "HIDDEN");
   assert.equal(banCalls, 1);
 });
+
+test("updatePost allows editing an already PRIVATE_DETAILS LOST post and validates time range", async () => {
+  let updatedTitle: string | undefined;
+  const start = "2026-09-01T10:00:00.000Z";
+  const customService = createTestPostUseCases({
+    postRepository: {
+      ...postRepository,
+      findOwnedByIdForUpdate: async () => post({ type: "LOST", visibilityMode: "PRIVATE_DETAILS", status: "OPEN", userId: "owner-id", lostFoundAt: start }),
+      findOwnedById: async (id, userId) => post({ id, userId, type: "LOST", visibilityMode: "PRIVATE_DETAILS", title: updatedTitle ?? "Rơi CCCD", lostFoundAt: start }),
+      findActiveCategory: async () => "cat-1",
+      findActiveArea: async () => "area-id",
+      findActiveBuilding: async () => ({ id: "building-id", areaId: "area-id" }),
+      updatePost: async (_id, input) => { updatedTitle = input.title; }
+    }
+  });
+
+  await assert.rejects(
+    () => customService.updatePost("11111111-1111-4111-8111-111111111111", "owner-id", {
+      lostFoundEndAt: new Date("2026-09-01T08:00:00.000Z")
+    }, viewer("owner-id")),
+    (error: unknown) => error instanceof AppError && error.code === "invalid_input"
+  );
+
+  const updated = await customService.updatePost("11111111-1111-4111-8111-111111111111", "owner-id", {
+    title: "Rơi CCCD gần thư viện",
+    lostFoundEndAt: new Date("2026-09-01T12:00:00.000Z")
+  }, viewer("owner-id"));
+  assert.equal(updated.title, "Rơi CCCD gần thư viện");
+  assert.equal(updated.visibilityMode, "PRIVATE_DETAILS");
+});

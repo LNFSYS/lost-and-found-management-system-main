@@ -29,6 +29,14 @@
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
+  "overrides": {
+    "engine.io-client": {
+      "ws": "^8.23.1"
+    },
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.10"
+    }
+  },
   "engines": {
     "node": ">=20"
   }

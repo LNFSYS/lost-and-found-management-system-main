@@ -115,6 +115,7 @@ function mergeForValidation(current: PostRecord, input: UpdatePostInput) {
     customLocation: input.customLocation !== undefined ? input.customLocation : current.customLocation,
     handoverPointId: input.handoverPointId !== undefined ? input.handoverPointId : current.handoverPointId,
     visibilityMode: input.visibilityMode ?? current.visibilityMode,
+    allowExistingLostPrivate: current.type === "LOST" && current.visibilityMode === "PRIVATE_DETAILS" && (input.visibilityMode === undefined || input.visibilityMode === "PRIVATE_DETAILS"),
     transitLocations: input.transitLocations !== undefined ? input.transitLocations : (current.transitLocations ?? []).map((t) => ({
       areaId: t.areaId,
       buildingId: t.buildingId,
@@ -159,6 +160,7 @@ export function createPostUseCases(options: PostDependencies) {
     customLocation?: string | null;
     handoverPointId?: string | null;
     visibilityMode?: VisibilityMode;
+    allowExistingLostPrivate?: boolean;
     transitLocations?: Array<{
       areaId?: string | null;
       buildingId?: string | null;
@@ -204,7 +206,9 @@ export function createPostUseCases(options: PostDependencies) {
     const hasLocation = Boolean(input.areaId || input.customLocation || input.handoverPointId || hasTransit);
     if (!hasLocation) throw new AppError("invalid_input", "Cần có khu vực, vị trí tùy chỉnh, điểm bàn giao hoặc danh sách địa điểm đi qua");
     if (input.type === "LOST" && input.handoverPointId) throw new AppError("invalid_input", "Bài đăng báo mất không sử dụng điểm bàn giao");
-    if (input.type === "LOST" && input.visibilityMode === "PRIVATE_DETAILS") throw new AppError("invalid_input", "PRIVATE_DETAILS chi ap dung cho FOUND post");
+    if (input.type === "LOST" && input.visibilityMode === "PRIVATE_DETAILS" && !input.allowExistingLostPrivate) {
+      throw new AppError("invalid_input", "PRIVATE_DETAILS chi ap dung cho FOUND post");
+    }
     if (input.type === "FOUND" && !input.handoverPointId && !input.areaId && !input.customLocation) {
       throw new AppError("invalid_input", "Bài đăng nhặt được cần có điểm bàn giao hoặc nơi lưu giữ hợp lệ");
     }
@@ -627,6 +631,13 @@ export function createPostUseCases(options: PostDependencies) {
           throw new AppError("conflict", "Không thể đóng bài đang có bàn giao, vật phẩm trong kho, claim, lịch hẹn, tranh chấp hoặc legal hold chưa kết thúc");
         }
         await ensureBusinessRefs(mergeForValidation(current, input));
+        const effectiveLostFoundAt = input.lostFoundAt ?? (current.lostFoundAt ? new Date(current.lostFoundAt) : null);
+        const effectiveLostFoundEndAt = input.lostFoundEndAt !== undefined
+          ? input.lostFoundEndAt
+          : (current.lostFoundEndAt ? new Date(current.lostFoundEndAt) : null);
+        if (effectiveLostFoundAt && effectiveLostFoundEndAt && effectiveLostFoundEndAt.getTime() < effectiveLostFoundAt.getTime()) {
+          throw new AppError("invalid_input", "Thời điểm kết thúc phải sau hoặc bằng thời điểm bắt đầu");
+        }
         const textModeration = moderatePostText({
           title: input.title ?? current.title,
           description: input.description ?? current.description,

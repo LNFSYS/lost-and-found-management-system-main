@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -217,6 +217,8 @@ export function PostFormMediaPicker({
     [disabled, isAnalyzing, images, onChangeImages]
   );
 
+  const analyzeRef = useRef<(provider: "gemini" | "deepseek") => Promise<void>>(async () => {});
+
   const handleAnalyzeImages = useCallback(async (provider: "gemini" | "deepseek") => {
     if (disabled || isAnalyzing) return;
     if (images.length === 0) {
@@ -248,7 +250,7 @@ export function PostFormMediaPicker({
           "Gemini hiện đã hết lượt sử dụng hoặc đang quá tải. Hãy sử dụng DeepSeek (Recommended) để phân tích ảnh.",
           [
             { text: "Đóng", style: "cancel" },
-            { text: "Dùng DeepSeek (Recommended)", onPress: () => void handleAnalyzeImages("deepseek") },
+            { text: "Dùng DeepSeek (Recommended)", onPress: () => void analyzeRef.current("deepseek") },
           ]
         );
       } else if (apiCode === "SEVERE_CONTENT_WARNING") {
@@ -260,6 +262,10 @@ export function PostFormMediaPicker({
       setIsAnalyzing(false);
     }
   }, [disabled, isAnalyzing, images, postType, onAnalysisSuccess]);
+
+  useEffect(() => {
+    analyzeRef.current = handleAnalyzeImages;
+  }, [handleAnalyzeImages]);
 
   const handleApplyAiDraft = useCallback(() => {
     if (!aiResult) return;
