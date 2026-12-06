@@ -831,7 +831,7 @@ export function StoryPostForm({
           <label className="story-field">
             <span id={`${type}-area-label`}>Khu vực</span>
             <div className="story-field__control">
-              <select aria-labelledby={`${type}-area-label`} value={areaId} onChange={(event) => { setAreaId(event.target.value); updateDraft("buildingId", ""); }} disabled={!catalog}>
+              <select aria-labelledby={`${type}-area-label`} value={areaId} required={!draft.customLocation.trim() && !(type === "FOUND" && draft.handoverPointId)} onChange={(event) => { setAreaId(event.target.value); updateDraft("buildingId", ""); }} disabled={!catalog}>
                 <option value="">Chọn khu vực</option>
                 {catalog?.areas.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
