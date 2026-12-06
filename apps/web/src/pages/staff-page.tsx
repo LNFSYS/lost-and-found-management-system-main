@@ -1,3 +1,4 @@
+import "../components/warehouse-confirmation.css";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type ImgHTMLAttributes } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -2269,7 +2270,7 @@ function WarehouseInventoryTab({
                             <textarea maxLength={1000} rows={2} value={claimReviewReason} onChange={event => setClaimReviewReason(event.target.value)} aria-invalid={Boolean(returnErrors.claimReviewReason)} placeholder="Đặc điểm riêng, phụ kiện hoặc thông tin đã đối chiếu; không ghi số giấy tờ tại đây" />
                             {returnFieldError("claimReviewReason")}
                           </label>
-                          <label className="warehouse-return-verification" style={{ fontSize: "0.82rem" }}>
+                          <label className="warehouse-confirmation">
                             <input type="checkbox" checked={claimReviewConfirmed} onChange={event => setClaimReviewConfirmed(event.target.checked)} />
                             Tôi đã đối chiếu quyền sở hữu tại quầy
                           </label>
@@ -2289,7 +2290,7 @@ function WarehouseInventoryTab({
                       {returnFieldError("note")}
                     </label>
 
-                    <label className="warehouse-return-verification" style={{ padding: "8px 10px", background: "#f8fafc", borderRadius: "8px", border: "1px solid #e2e8f0", fontSize: "0.84rem", cursor: "pointer" }}>
+                    <label className="warehouse-confirmation">
                       <input type="checkbox" required checked={returnVerified} aria-invalid={Boolean(returnErrors.verified)} aria-describedby={returnErrors.verified ? "return-verified-error" : undefined} onChange={event => { setReturnVerified(event.target.checked); setReturnErrors(prev => ({ ...prev, verified: "" })); }} />
                       <span style={{ color: "#0f172a", fontWeight: 500 }}>Tôi đã đối chiếu người nhận và ảnh bằng chứng bàn giao thực tế</span>
                     </label>
