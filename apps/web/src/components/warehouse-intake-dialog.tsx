@@ -1,3 +1,4 @@
+import "./warehouse-confirmation.css";
 import { IncidentDateTimeField } from "./incident-date-time-field";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CheckCircle2, Eye, ImagePlus, Info, LoaderCircle, ScanLine, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
@@ -496,7 +497,7 @@ export function WarehouseIntakeDialog({ request, catalog, onClose, onReceived }:
 
             <label className="input-field" style={{ margin: 0 }}><span>Thời gian nhận thực tế</span><IncidentDateTimeField type="datetime-local" value={form.receivedAt} onChange={event => change("receivedAt", event.target.value)} />{fieldError("receivedAt")}{fieldError("confirmedHandoverAt")}</label>
 
-            <label className="intake-confirm" style={{ marginTop: "4px" }}>
+            <label className="warehouse-confirmation" style={{ marginTop: "4px" }}>
               <input type="checkbox" checked={confirmed} disabled={Boolean(busy)} onChange={event => { setConfirmed(event.target.checked); setErrors(prev => ({ ...prev, confirmed: "", physicalReviewConfirmed: "" })); }} />
               <span>Tôi đã đối chiếu vật phẩm, số lượng, phụ kiện và ảnh tình trạng tại quầy.</span>
             </label>
