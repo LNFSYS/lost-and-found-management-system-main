@@ -129,10 +129,10 @@
 .intake-analysis { border-left: 3px solid #1c8b59; padding: 12px; background: #f1faf5; }
 .warehouse-ai-widget { position: fixed; z-index: 900; right: 24px; bottom: 24px; }
 .warehouse-ai-widget--open { z-index: 950; }
-.intake-dialog .intake-ai-floating .warehouse-ai-widget { position: fixed; inset: auto 20px 20px auto; z-index: 1100; }
-.intake-dialog .intake-ai-floating .warehouse-ai-chat__panel { position: absolute; inset: auto 0 76px auto; width: min(400px, calc(100vw - 40px)); height: min(500px, calc(100dvh - 120px)); max-height: calc(100dvh - 120px); margin: 0; }
-.intake-dialog .intake-ai-floating .warehouse-ai-widget__launcher { width: 56px; height: 56px; padding: 0; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 10px 28px #1d4ed866; }
-.intake-dialog .intake-ai-floating .warehouse-ai-widget__launcher::before { display: none; }
+[role="dialog"] .intake-ai-floating .warehouse-ai-widget { position: fixed; inset: auto 20px 20px auto; z-index: 1100; }
+[role="dialog"] .intake-ai-floating .warehouse-ai-chat__panel { position: absolute; inset: auto 0 76px auto; width: min(400px, calc(100vw - 40px)); height: min(500px, calc(100dvh - 120px)); max-height: calc(100dvh - 120px); margin: 0; }
+[role="dialog"] .intake-ai-floating .warehouse-ai-widget__launcher { width: 56px; height: 56px; padding: 0; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 10px 28px #1d4ed866; }
+[role="dialog"] .intake-ai-floating .warehouse-ai-widget__launcher::before { display: none; }
 /* Keep the assistant inside the dialog's scroll and keyboard-focus boundary. */
 [role="dialog"] .warehouse-ai-widget { position: relative; inset: auto; z-index: auto; }
 [role="dialog"] .warehouse-ai-chat__panel { position: relative; inset: auto; width: 100%; height: 420px; min-height: 0; max-height: 60dvh; margin-bottom: 12px; }

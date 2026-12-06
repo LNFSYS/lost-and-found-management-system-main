@@ -2059,7 +2059,8 @@ function WarehouseInventoryTab({
                     </div>
                   )}
 
-                  {/* Chatbox AI hỗ trợ tiếp nhận & trả hàng */}
+                  {/* Keep the floating assistant within the dialog's focus boundary. */}
+                  <div className="intake-ai-floating">
                   <WarehouseConversationChat
                     mode="RETURN"
                     warehouseItemId={returnTargetItem.id}
@@ -2067,6 +2068,7 @@ function WarehouseInventoryTab({
                     disabled={claimReviewsLoading}
                     allowImages={true}
                   />
+                  </div>
 
                   {/* Khu vực Upload Ảnh bằng chứng bàn giao */}
                   <section className="intake-card" style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "14px 16px" }}>

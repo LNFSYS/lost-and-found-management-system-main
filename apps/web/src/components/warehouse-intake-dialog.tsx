@@ -133,6 +133,14 @@ export function WarehouseIntakeDialog({ request, catalog, onClose, onReceived }:
     applyText("finderContact", fields.finderContact);
     applyText("conditionNotes", fields.conditionNotes);
     applyText("accessories", fields.accessories);
+    if (fields.receivedAt) {
+      const instant = new Date(fields.receivedAt);
+      if (Number.isFinite(instant.getTime())) {
+        // datetime-local uses browser time; preserve the exact instant when saving.
+        const pad = (value: number) => String(value).padStart(2, "0");
+        applyText("receivedAt", `${instant.getFullYear()}-${pad(instant.getMonth() + 1)}-${pad(instant.getDate())}T${pad(instant.getHours())}:${pad(instant.getMinutes())}`);
+      }
+    }
     if (fields.receivedQuantity !== null && !manuallyEditedFields.current.has("receivedQuantity")) patch.receivedQuantity = String(fields.receivedQuantity);
     if (!Object.keys(patch).length) return;
     setForm(previous => ({ ...previous, ...patch }));
