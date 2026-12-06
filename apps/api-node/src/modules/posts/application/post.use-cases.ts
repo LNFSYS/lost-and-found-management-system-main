@@ -406,8 +406,8 @@ export function createPostUseCases(options: PostDependencies) {
     categoryName: string | null,
     title: string,
     description: string
-  ) {
-    if (!options.imageAnalyzer || !postRepository.updateImageEmbedding) return;
+  ): Promise<boolean> {
+    if (!options.imageAnalyzer || !postRepository.updateImageEmbedding) return false;
     try {
       const analysis = await options.imageAnalyzer.analyze(
         [file],
@@ -427,8 +427,10 @@ export function createPostUseCases(options: PostDependencies) {
           await postRepository.updatePost(postId, { visibilityMode: "PRIVATE_DETAILS" }, connection);
         }
       });
+      return true;
     } catch (extractError) {
       options.logger.warn(`[ai-matching] failed to extract visual vector for post ${postId}: ${extractError}`);
+      return false;
     }
   }
 
@@ -807,8 +809,10 @@ export function createPostUseCases(options: PostDependencies) {
         if (!persisted) throw new AppError("unavailable", "Chưa thể đối soát ảnh đã lưu; vui lòng thử lại");
 
         if (input.mediaKind === "ITEM" && options.imageAnalyzer && postRepository.updateImageEmbedding) {
-          await extractAndStoreVisualSignals(postId, file, post.type, post.categoryName, post.title, post.description || "");
-          await refreshMatchingBestEffort(postId, "update");
+          const extracted = await extractAndStoreVisualSignals(postId, file, post.type, post.categoryName, post.title, post.description || "");
+          if (extracted) {
+            await refreshMatchingBestEffort(postId, "update");
+          }
         }
 
         return {

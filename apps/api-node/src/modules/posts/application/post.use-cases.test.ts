@@ -703,3 +703,38 @@ test("updatePost allows editing an already PRIVATE_DETAILS LOST post and validat
   assert.equal(updated.title, "Rơi CCCD gần thư viện");
   assert.equal(updated.visibilityMode, "PRIVATE_DETAILS");
 });
+
+test("uploadMedia skips matching refresh when visual signal extraction fails", async () => {
+  let runForPostCalls = 0;
+  const jpg = { buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), size: 6, mimetype: "image/jpeg" };
+  const customService = createTestPostUseCases({
+    postRepository: {
+      ...postRepository,
+      findOwnedById: async (id, userId) => post({ id, userId, status: "OPEN" }),
+      lockOwnedPostForMedia: async () => ({ id: "post-1", status: "OPEN" }),
+      countMedia: async () => 0,
+      createMedia: async () => undefined,
+      findMedia: async (postId, id) => ({
+        id, postId, ownerId: "owner-id", mediaKind: "ITEM", resourceType: "image", secureUrl: "local://x", publicId: "x",
+        format: "jpeg", bytes: 6, sortOrder: 0, createdAt: "2026-09-01T00:00:00.000Z", postStatus: "OPEN", postVisibilityMode: "PUBLIC", postDeletedAt: null
+      }),
+      updateImageEmbedding: async () => undefined
+    },
+    mediaStorage: {
+      save: async () => ({ secureUrl: "local://x", publicId: "x" }),
+      resolve: async () => { throw new Error("unused"); },
+      remove: async () => undefined
+    },
+    imageAnalyzer: {
+      model: "test",
+      analyze: async () => { throw new AppError("unavailable", "AI unavailable"); }
+    },
+    matchingService: {
+      ...matchingService,
+      runForPost: async () => { runForPostCalls++; return {} as any; }
+    }
+  });
+
+  await customService.uploadMedia("11111111-1111-4111-8111-111111111111", "owner-id", { mediaKind: "ITEM" }, jpg, viewer("owner-id"));
+  assert.equal(runForPostCalls, 0);
+});
