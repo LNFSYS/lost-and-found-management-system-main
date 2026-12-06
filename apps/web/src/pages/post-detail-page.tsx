@@ -1,4 +1,5 @@
-import { ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Clock3, Eye, FileWarning, History, LoaderCircle, LockKeyhole, MapPin, MessageCircle, PackageCheck, ScanSearch, Tag, Trash2, UserRound, X, XCircle } from "lucide-react";
+import { IncidentDateTimeField } from "../components/incident-date-time-field";
+import { ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Clock3, Eye, FileWarning, History, LoaderCircle, LockKeyhole, MapPin, MessageCircle, PackageCheck, Route, ScanSearch, Tag, Trash2, UserRound, X, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useNetworkStatus } from "../hooks/use-network-status";
@@ -304,10 +305,36 @@ export function PostDetailPage() {
 
         <dl className="post-detail-facts">
           <div><dt><Tag /> Danh mục</dt><dd>{post.category?.name ?? "Chưa phân loại"}</dd></div>
-          <div><dt><CalendarClock /> Thời điểm sự việc</dt><dd>{formatDate(post.lostFoundAt)}</dd></div>
+          <div>
+            <dt><CalendarClock /> Thời điểm sự việc</dt>
+            <dd>
+              {post.lostFoundEndAt
+                ? `${formatDate(post.lostFoundAt)} — ${formatDate(post.lostFoundEndAt)} (Khoảng nghi ngờ)`
+                : formatDate(post.lostFoundAt)}
+            </dd>
+          </div>
           <div><dt><MapPin /> Vị trí</dt><dd>{location || "Chưa công khai vị trí"}</dd></div>
           <div><dt><Eye /> Phạm vi thông tin</dt><dd>{post.visibilityMode === "PUBLIC" ? "Công khai" : "Một phần thông tin được giữ riêng"}</dd></div>
         </dl>
+
+        {post.transitLocations && post.transitLocations.length > 0 && (
+          <section className="post-detail-route" style={{ margin: "1rem 0", padding: "1rem", borderRadius: "12px", background: "rgba(37, 99, 235, 0.04)", border: "1px solid rgba(37, 99, 235, 0.15)" }}>
+            <h3 style={{ fontSize: "0.95rem", fontWeight: 700, color: "#1e40af", marginBottom: "0.6rem", display: "flex", alignItems: "center", gap: "0.4rem" }}>
+              <Route size={18} /> Lộ trình nghi ngờ / Các địa điểm đã đi qua
+            </h3>
+            <ol style={{ paddingLeft: "1.2rem", margin: 0, display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+              {post.transitLocations.map((t, idx) => {
+                const place = [t.building?.name, t.roomText, t.area?.name, t.customLocation].filter(Boolean).join(" · ");
+                return (
+                  <li key={t.id || idx} style={{ fontSize: "0.875rem", color: "#334155" }}>
+                    <strong>Chặng {idx + 1}:</strong> {place || "Địa điểm chưa xác định"}
+                    {t.timeEstimateText && <span style={{ marginLeft: "0.4rem", color: "#64748b", fontSize: "0.8rem" }}>({t.timeEstimateText})</span>}
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        )}
 
         <section className="post-detail-description"><p className="eyebrow">Mô tả nhận dạng</p><h2>Thông tin vật phẩm</h2><p>{post.description ?? "Người đăng giữ riêng các dấu hiệu nhận dạng. Thông tin này chỉ hỗ trợ quá trình xác minh phù hợp."}</p></section>
 
@@ -373,7 +400,7 @@ export function PostDetailPage() {
 
             <label className="input-field">
               <span>Ngày, giờ dự kiến mang vật phẩm đến quầy <strong className="required-star">*</strong></span>
-              <input type="datetime-local" value={requestedIntakeAt} onChange={event => setRequestedIntakeAt(event.target.value)} required />
+              <IncidentDateTimeField type="datetime-local" value={requestedIntakeAt} onChange={event => setRequestedIntakeAt(event.target.value)} required />
             </label>
 
             <label className="input-field">

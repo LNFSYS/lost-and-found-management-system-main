@@ -41,6 +41,7 @@ import {
 } from "@/components/visibility-mode-toggle";
 import { useAuth } from "@/context/auth-context";
 import {
+  getApiErrorCode,
   getApiErrorMessage,
   postService,
   type CreatePostPayload,
@@ -293,24 +294,24 @@ export default function CreateOrEditPostScreen() {
       setSelectedCategoryId(draft.suggestedCategoryId);
       setFormErrors((prev) => ({ ...prev, categoryId: undefined }));
     }
-    setAnalysisSignals({
+    setAnalysisSignals(typeof draft.confidence === "number" ? {
       visualAttributes: draft.visualAttributes || [],
       visibleText: draft.visibleText || [],
-      confidence: draft.confidence || 0.9,
-    });
+      confidence: draft.confidence,
+    } : null);
     Alert.alert(
       "Đã áp dụng bản nháp AI",
-      "Thông tin tiêu đề, mô tả và danh mục gợi ý bởi AI Vision (DINOv2 & OCR) đã được điền vào biểu mẫu."
+      "Thông tin tiêu đề, mô tả và danh mục gợi ý đã được điền vào biểu mẫu. Bạn có thể kiểm tra và chỉnh sửa."
     );
   }, []);
 
   const handleAnalysisSuccess = useCallback((result: ImageAnalysisResult) => {
     if (result.visualAttributes || result.visibleText) {
-      setAnalysisSignals({
+      setAnalysisSignals(typeof result.confidence === "number" ? {
         visualAttributes: result.visualAttributes || [],
         visibleText: result.visibleText || [],
-        confidence: result.confidence || 0.9,
-      });
+        confidence: result.confidence,
+      } : null);
     }
   }, []);
 
@@ -414,6 +415,9 @@ export default function CreateOrEditPostScreen() {
     try {
       let targetPostId = editPostId;
 
+      const newImages = images.filter((img) => !img.id);
+      let failedUploadCount = 0;
+
       if (isEdit && editPostId) {
         // 1. Update post details
         const updatePayload: UpdatePostPayload = {
@@ -442,8 +446,25 @@ export default function CreateOrEditPostScreen() {
             // Non-fatal if deletion fails
           }
         }
+
+        // 3. Upload newly added images
+        if (targetPostId && newImages.length > 0) {
+          for (let i = 0; i < newImages.length; i++) {
+            setUploadProgress({
+              message: `Đang tải ảnh ${i + 1}/${newImages.length} lên máy chủ...`,
+              current: i + 1,
+              total: newImages.length,
+            });
+            try {
+              await postService.uploadPostMedia(targetPostId, newImages[i], "ITEM");
+            } catch (uploadError) {
+              if (getApiErrorCode(uploadError) === "ACCOUNT_BANNED") throw uploadError;
+              failedUploadCount++;
+            }
+          }
+        }
       } else {
-        // Create new post
+        // Create new post (text + images atomically when images are attached)
         const createPayload: CreatePostPayload = {
           type: postType,
           title: title.trim(),
@@ -459,26 +480,17 @@ export default function CreateOrEditPostScreen() {
           visibilityMode,
           analysisSignals: analysisSignals || undefined,
         };
-        const created = await postService.createPost(createPayload);
-        targetPostId = created.id;
-      }
-
-      // 3. Upload new images
-      const newImages = images.filter((img) => !img.id);
-      let failedUploadCount = 0;
-
-      if (targetPostId && newImages.length > 0) {
-        for (let i = 0; i < newImages.length; i++) {
+        if (newImages.length > 0) {
           setUploadProgress({
-            message: `Đang tải ảnh ${i + 1}/${newImages.length} lên máy chủ...`,
-            current: i + 1,
+            message: `Đang kiểm duyệt và tải ${newImages.length} ảnh lên máy chủ...`,
+            current: newImages.length,
             total: newImages.length,
           });
-          try {
-            await postService.uploadPostMedia(targetPostId, newImages[i], "ITEM");
-          } catch {
-            failedUploadCount++;
-          }
+          const created = await postService.submitPostWithMedia(createPayload, newImages);
+          targetPostId = created.id;
+        } else {
+          const created = await postService.createPost(createPayload);
+          targetPostId = created.id;
         }
       }
 
@@ -518,7 +530,11 @@ export default function CreateOrEditPostScreen() {
     } catch (err) {
       setIsSubmitting(false);
       setUploadProgress(null);
-      Alert.alert("Lỗi lưu bài viết", getApiErrorMessage(err));
+      if (getApiErrorCode(err) === "ACCOUNT_BANNED") {
+        Alert.alert("Tài khoản đã bị khóa", getApiErrorMessage(err));
+      } else {
+        Alert.alert("Lỗi lưu bài viết", getApiErrorMessage(err));
+      }
     }
   };
 

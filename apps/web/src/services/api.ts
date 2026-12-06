@@ -318,7 +318,7 @@ export type WarehouseConversationMode = "INTAKE" | "RETURN";
 export interface WarehouseConversationMessage { role: "user" | "assistant"; content: string }
 export type WarehouseIntakeConversationFields = {
   itemName: string | null; description: string | null; categoryId: string | null; areaId: string | null; buildingId: string | null;
-  roomText: string | null; finderName: string | null; finderContact: string | null; conditionNotes: string | null; accessories: string | null; receivedQuantity: number | null;
+  roomText: string | null; finderName: string | null; finderContact: string | null; conditionNotes: string | null; accessories: string | null; receivedQuantity: number | null; receivedAt?: string | null;
 };
 export type WarehouseReturnConversationFields = {
   receiverName: string | null; receiverPhone: string | null; receiverIdentity: string | null; note: string | null;
@@ -533,6 +533,14 @@ export interface CreatePostPayload {
   customLocation?: string | null;
   contactInfo: string;
   lostFoundAt: string;
+  lostFoundEndAt?: string | null;
+  transitLocations?: Array<{
+    areaId?: string | null;
+    buildingId?: string | null;
+    roomText?: string | null;
+    customLocation?: string | null;
+    timeEstimateText?: string | null;
+  }>;
   handoverPointId?: string | null;
   visibilityMode?: "PUBLIC" | "PRIVATE_DETAILS";
   analysisSignals?: {
@@ -564,7 +572,8 @@ export interface ImageAnalysisResult {
   suggestedCategory: { id: string; name: string; parentId: string | null } | null;
   visualAttributes: string[];
   visibleText: string[];
-  confidence: number;
+  confidence: number | null;
+  confidence_source?: "unavailable" | "provider";
   warnings: string[];
   assistedBy: string;
   model: string;
@@ -590,6 +599,16 @@ export interface PostSummary {
   };
   handoverPoint: { id: string; name: string | null; address: string | null } | null;
   lostFoundAt: string | null;
+  lostFoundEndAt?: string | null;
+  transitLocations?: Array<{
+    id: string;
+    area: { id: string; name: string | null } | null;
+    building: { id: string; name: string | null } | null;
+    roomText: string | null;
+    customLocation: string | null;
+    timeEstimateText: string | null;
+    sortOrder: number;
+  }>;
   owner: { id: string; fullName: string };
   media: Array<{ id: string; url: string; mediaKind: "ITEM" | "EVIDENCE"; isAiGenerated?: boolean }>;
   canEdit: boolean;
@@ -1187,7 +1206,13 @@ function normalizeSession(session: SessionResponse): SessionResponse {
 
 export class ApiError extends Error {
   readonly retryAt: number;
-  constructor(message: string, public readonly status: number, public readonly fieldErrors: Record<string, string[]> = {}, retryAfterMs = 0) {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly fieldErrors: Record<string, string[]> = {},
+    retryAfterMs = 0,
+    public readonly apiCode?: string
+  ) {
     super(message);
     this.name = "ApiError";
     this.retryAt = Date.now() + Math.max(0, retryAfterMs);
@@ -1235,14 +1260,19 @@ async function raw<T>(path: string, init: RequestInit = {}, retry = true): Promi
     if (session) return raw<T>(path, init, false);
   }
   if (!response.ok) {
-    const payload = await response.json().catch(() => ({})) as { message?: string; errors?: Record<string, unknown> };
+    const payload = await response.json().catch(() => ({})) as { code?: string; message?: string; errors?: Record<string, unknown> };
+    const apiCode = typeof payload.code === "string" ? payload.code : undefined;
     const fieldErrors: Record<string, string[]> = {};
     if (payload.errors && typeof payload.errors === "object") {
       for (const [field, messages] of Object.entries(payload.errors)) {
         if (Array.isArray(messages)) fieldErrors[field] = messages.filter((message): message is string => typeof message === "string");
       }
     }
-    throw new ApiError(payload.message ?? "Yêu cầu không thành công", response.status, fieldErrors, retryAfterMs(response.headers.get("retry-after")));
+    if (response.status === 403 && apiCode === "ACCOUNT_BANNED" && typeof window !== "undefined") {
+      invalidateSession();
+      window.dispatchEvent(new CustomEvent("lnfs:account-banned", { detail: { message: payload.message } }));
+    }
+    throw new ApiError(payload.message ?? "Yêu cầu không thành công", response.status, fieldErrors, retryAfterMs(response.headers.get("retry-after")), apiCode);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -1383,17 +1413,26 @@ export const api = {
     raw<{ attempt: LostIllustration; draft: LostIllustrationDraft }>("/posts/illustrations", { method: "POST", cache: "no-store", body: JSON.stringify(payload) })
       .then(result => ({ ...result, draft: illustrationDraft(result.draft) })),
   listPosts: (filters: PostListFilters = {}) => raw<PostListResponse>(`/posts${queryString(filters)}`),
+  listManagedPosts: (filters: PostListFilters = {}) => raw<PostListResponse>(`/posts/management${queryString(filters)}`),
+  moderateAdminPost: (id: string, payload: { actionType: "HIDE_POST" | "DELETE_POST"; reason: string }) => raw<void>(`/admin/posts/${id}/moderation`, { method: "PATCH", body: JSON.stringify(payload) }),
   listMyPosts: (filters: PostListFilters = {}) => raw<PostListResponse>(`/posts/mine${queryString(filters)}`),
   getPost: (postId: string) => raw<PostSummary>(`/posts/${postId}`),
   closePost: (postId: string) => raw<PostSummary>(`/posts/${postId}/close`, { method: "POST" }),
   deletePost: (postId: string) => raw<void>(`/posts/${postId}`, { method: "DELETE" }),
   getPostMedia: (path: string) => mediaBlob(path),
   createPost: (payload: CreatePostPayload) => raw<CreatedPost>("/posts", { method: "POST", body: JSON.stringify(payload) }),
-  analyzePostImage: (type: "LOST" | "FOUND", files: File[]) => {
+  submitPostWithMedia: (payload: CreatePostPayload, files: File[]) => {
+    const form = new FormData();
+    form.append("payload", JSON.stringify(payload));
+    files.forEach((file) => form.append("files", file));
+    return raw<CreatedPost>("/posts/submit", { method: "POST", body: form });
+  },
+  analyzePostImage: (type: "LOST" | "FOUND", files: File[], provider?: "gemini" | "deepseek", signal?: AbortSignal) => {
     const form = new FormData();
     form.append("type", type);
+    if (provider) form.append("provider", provider);
     files.forEach((file) => form.append("files", file));
-    return raw<ImageAnalysisResult>("/posts/analyze-image", { method: "POST", body: form });
+    return raw<ImageAnalysisResult>("/posts/analyze-image", { method: "POST", body: form, signal });
   },
   uploadPostMedia: (postId: string, file: File) => {
     const form = new FormData();

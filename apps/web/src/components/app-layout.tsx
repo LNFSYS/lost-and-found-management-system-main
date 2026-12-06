@@ -1,12 +1,13 @@
 import { CalendarDays, Files, FileUser, Home, LayoutDashboard, LogOut, Menu, X, MessageCircle, ShieldCheck, UserRound } from "lucide-react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../context/auth-context";
 import { useNetworkStatus } from "../hooks/use-network-status";
+import { RouteGuard } from "./route-guard";
 import { NotificationCenter } from "./notification-center";
 
 export function AppLayout() {
-  const { user, logout } = useAuth();
+  const { user, logout, ready } = useAuth();
   const { online } = useNetworkStatus();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -29,6 +30,11 @@ export function AppLayout() {
   const hasAdminWorkspace = user?.roles.some(role => role === "STAFF" || role === "ADMIN");
   const viewingOwnMatch = /^\/posts\/[^/]+\/matches$/.test(location.pathname);
   const viewingChat = /^\/claims(?:\/[^/]+)?\/?$/.test(location.pathname);
+  if (!ready) return <RouteGuard />;
+  if (hasAdminWorkspace) {
+    const postDetail = /^\/posts\/([^/]+)\/?$/.exec(location.pathname);
+    return <Navigate replace to={postDetail ? `/admin?tab=posts&postId=${encodeURIComponent(postDetail[1])}` : isAdmin ? "/admin" : "/admin/staff"} />;
+  }
   return <div className={`app-shell${viewingChat ? " app-shell--chat" : ""}`}>
     <header className={`topbar${menuOpen ? " topbar--menu-open" : ""}`}>
       <Link className="brand" to="/home"><span className="brand-mark"><i>F</i><i>P</i><i>T</i></span><span>Lost &amp; Found<small>FPTU Đà Nẵng</small></span></Link>

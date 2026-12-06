@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AccessTokenPayload } from "../../../shared/domain/auth.js";
-import { matchingService, postRepository, postService } from "../../../test/use-case-fixtures.js";
+import { createTestPostUseCases, matchingService, postRepository, postService } from "../../../test/use-case-fixtures.js";
+import { AppError } from "../../../shared/domain/app-error.js";
+import { ACCOUNT_BANNED_CODE, SevereImageModerationError } from "../domain/content-moderation.js";
 import { assertPostUpdateAllowed } from "../domain/post-policy.js";
 import type { PostRecord } from "./post.repository.port.js";
 
@@ -329,4 +331,410 @@ test("matching suggestions mask candidate phone and email from regular viewers",
     postRepository.findVisibleById = originalFindVisibleById;
     matchingService.getStoredResults = originalGetStoredResults;
   }
+});
+
+test("creating LOST post with sensitive document keywords defaults to PRIVATE_DETAILS", async () => {
+  let createdInput: any = null;
+  const originalCreatePost = postRepository.createPost;
+  const originalFindOwnedById = postRepository.findOwnedById;
+  const originalFindActiveArea = postRepository.findActiveArea;
+  const originalFindActiveCategory = postRepository.findActiveCategory;
+  postRepository.createPost = async (input: any) => {
+    createdInput = input;
+  };
+  postRepository.findOwnedById = async (id: string, userId: string) => post({ id, userId, visibilityMode: createdInput?.visibilityMode ?? "PUBLIC" });
+  postRepository.findActiveArea = async () => "area-1";
+  postRepository.findActiveCategory = async () => "cat-1";
+
+  try {
+    await postService.createPost("owner-id", {
+      type: "LOST",
+      title: "Rơi CCCD tại sảnh Delta",
+      description: "Đánh rơi thẻ căn cước công dân",
+      categoryId: "cat-1",
+      areaId: "area-1",
+      contactInfo: "0900000000",
+      lostFoundAt: new Date()
+    }, viewer("owner-id"));
+    assert.equal(createdInput?.visibilityMode, "PRIVATE_DETAILS");
+  } finally {
+    postRepository.createPost = originalCreatePost;
+    postRepository.findOwnedById = originalFindOwnedById;
+    postRepository.findActiveArea = originalFindActiveArea;
+    postRepository.findActiveCategory = originalFindActiveCategory;
+  }
+});
+
+test("closing post fails when post has active deletion blockers", async () => {
+  const originalFindOwnedByIdForUpdate = postRepository.findOwnedByIdForUpdate;
+  const originalHasDeletionBlockers = postRepository.hasDeletionBlockers;
+  postRepository.findOwnedByIdForUpdate = async () => post({ status: "OPEN", userId: "owner-id" });
+  postRepository.hasDeletionBlockers = async () => true;
+
+  try {
+    await assert.rejects(
+      () => postService.updatePost("11111111-1111-4111-8111-111111111111", "owner-id", { status: "CLOSED" }, viewer("owner-id")),
+      (error: unknown) => error instanceof Error && (error as { code?: string }).code === "conflict"
+    );
+  } finally {
+    postRepository.findOwnedByIdForUpdate = originalFindOwnedByIdForUpdate;
+    postRepository.hasDeletionBlockers = originalHasDeletionBlockers;
+  }
+});
+
+test("severe text in createPost hides post and bans user immediately", async () => {
+  let createdInput: any = null;
+  let banCalls: Array<{ userId: string; postId: string; reason: string }> = [];
+  const customService = createTestPostUseCases({
+    postRepository: {
+      ...postRepository,
+      findActiveCategory: async () => "cat-1",
+      findActiveArea: async () => "area-1",
+      createPost: async (input) => { createdInput = input; }
+    },
+    moderationEnforcement: {
+      banUserForSevereViolation: async (input) => {
+        banCalls.push(input);
+        return { banned: true };
+      }
+    }
+  });
+
+  await assert.rejects(
+    () => customService.createPost("bad-user", {
+      type: "FOUND",
+      title: "Nhặt được gói ma túy đá",
+      description: "Ai đánh rơi hàng đá ở bãi xe liên hệ nhận lại.",
+      categoryId: "cat-1",
+      areaId: "area-1",
+      contactInfo: "0900000000",
+      lostFoundAt: new Date()
+    }, viewer("bad-user")),
+    (error: unknown) => error instanceof AppError && error.code === "forbidden" && error.errorCode === ACCOUNT_BANNED_CODE
+  );
+
+  assert.equal(createdInput?.status, "HIDDEN");
+  assert.equal(banCalls.length, 1);
+  assert.equal(banCalls[0]?.userId, "bad-user");
+  assert.equal(banCalls[0]?.reason, "illegal_drugs");
+});
+
+for (const withMedia of [false, true]) test(`LOST creation preserves time range and ordered route with media=${withMedia}`, async () => {
+  const end = new Date("2026-09-01T10:00:00.000Z");
+  let routeSaved = false;
+  let createdId = "";
+  const service = createTestPostUseCases({
+    postRepository: {
+      ...postRepository,
+      findActiveCategory: async () => "cat-1",
+      findActiveArea: async () => "area-1",
+      createPost: async (input) => {
+        createdId = input.id;
+        assert.equal(input.status, "OPEN");
+        assert.equal(input.lostFoundEndAt, end);
+      },
+      replaceTransitLocations: async (postId, stops) => {
+        assert.equal(postId, createdId);
+        assert.deepEqual(stops.map(({ customLocation, sortOrder }) => ({ customLocation, sortOrder })), [
+          { customLocation: "Library", sortOrder: 0 },
+          { customLocation: "Canteen", sortOrder: 1 }
+        ]);
+        routeSaved = true;
+      },
+      createMedia: async () => undefined,
+      findOwnedById: async (id, userId) => post({ id, userId })
+    },
+    matchingService: { ...matchingService, runForPost: async () => ({} as any) },
+    mediaStorage: {
+      save: async (_postId, mediaId) => ({ secureUrl: `local://${mediaId}`, publicId: mediaId }),
+      resolve: async () => { throw new Error("unused"); },
+      remove: async () => undefined
+    },
+    imageModerator: { assertAllowed: async () => undefined }
+  });
+  const input = {
+    type: "LOST" as const, title: "Black wallet", description: "Black wallet lost on campus",
+    categoryId: "cat-1", areaId: "area-1", contactInfo: "0900000000",
+    lostFoundAt: new Date("2026-09-01T08:00:00.000Z"), lostFoundEndAt: end,
+    transitLocations: [{ customLocation: "Library" }, { customLocation: "Canteen" }]
+  };
+  if (withMedia) {
+    await service.submitPostWithMedia("owner-id", input, [{
+      buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), size: 6, mimetype: "image/jpeg"
+    }], viewer("owner-id"));
+  } else {
+    await service.createPost("owner-id", input, viewer("owner-id"));
+  }
+  assert.equal(routeSaved, true);
+});
+
+test("submitPostWithMedia hides post and bans user without saving offending image on severe violation", async () => {
+  let createdInput: any = null;
+  let savedCount = 0;
+  let bannedUser: string | null = null;
+  const jpg = { buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), size: 6, mimetype: "image/jpeg" };
+  const customService = createTestPostUseCases({
+    postRepository: {
+      ...postRepository,
+      findActiveCategory: async () => "cat-1",
+      findActiveArea: async () => "area-1",
+      createPost: async (input) => { createdInput = input; }
+    },
+    mediaStorage: {
+      save: async () => { savedCount++; return { secureUrl: "local://x", publicId: "x" }; },
+      resolve: async () => { throw new Error("unused"); },
+      remove: async () => undefined
+    },
+    imageModerator: {
+      assertAllowed: async () => {
+        throw new SevereImageModerationError("graphic_violence", "Blocked violence");
+      }
+    },
+    moderationEnforcement: {
+      banUserForSevereViolation: async (input) => {
+        bannedUser = input.userId;
+        return { banned: true };
+      }
+    }
+  });
+
+  await assert.rejects(
+    () => customService.submitPostWithMedia("bad-user", {
+      type: "LOST",
+      title: "Ví da màu đen",
+      description: "Ví da bị rơi ở khu vực Alpha tầng 2.",
+      categoryId: "cat-1",
+      areaId: "area-1",
+      contactInfo: "0900000000",
+      lostFoundAt: new Date()
+    }, [jpg], viewer("bad-user")),
+    (error: unknown) => error instanceof AppError && error.code === "forbidden" && error.errorCode === ACCOUNT_BANNED_CODE
+  );
+
+  assert.equal(savedCount, 0);
+  assert.equal(createdInput?.status, "HIDDEN");
+  assert.equal(bannedUser, "bad-user");
+});
+
+test("submitPostWithMedia rejects unrelated image without creating post or banning user", async () => {
+  let createCalls = 0;
+  let banCalls = 0;
+  const jpg = { buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), size: 6, mimetype: "image/jpeg" };
+  const customService = createTestPostUseCases({
+    postRepository: {
+      ...postRepository,
+      findActiveCategory: async () => "cat-1",
+      findActiveArea: async () => "area-1",
+      createPost: async () => { createCalls++; }
+    },
+    imageModerator: {
+      assertAllowed: async () => {
+        throw new AppError("invalid_input", "Ảnh chưa thể hiện vật phẩm.");
+      }
+    },
+    moderationEnforcement: {
+      banUserForSevereViolation: async () => {
+        banCalls++;
+        return { banned: true };
+      }
+    }
+  });
+
+  await assert.rejects(
+    () => customService.submitPostWithMedia("normal-user", {
+      type: "LOST",
+      title: "Ví da màu đen",
+      description: "Ví da bị rơi ở khu vực Alpha tầng 2.",
+      categoryId: "cat-1",
+      areaId: "area-1",
+      contactInfo: "0900000000",
+      lostFoundAt: new Date()
+    }, [jpg], viewer("normal-user")),
+    (error: unknown) => error instanceof AppError && error.code === "invalid_input"
+  );
+
+  assert.equal(createCalls, 0);
+  assert.equal(banCalls, 0);
+});
+
+test("submitPostWithMedia admits personal document as PRIVATE_DETAILS and saves media cleanly", async () => {
+  let createdInput: any = null;
+  let savedMedia: any[] = [];
+  const jpg = { buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), size: 6, mimetype: "image/jpeg" };
+  const customService = createTestPostUseCases({
+    postRepository: {
+      ...postRepository,
+      findActiveCategory: async () => "cat-1",
+      findActiveArea: async () => "area-1",
+      createPost: async (input) => { createdInput = input; },
+      createMedia: async (media) => { savedMedia.push(media); },
+      findOwnedById: async (id, userId) => post({ id, userId, visibilityMode: createdInput?.visibilityMode ?? "PUBLIC" })
+    },
+    matchingService: {
+      ...matchingService,
+      runForPost: async () => ({} as any)
+    },
+    mediaStorage: {
+      save: async (postId, mediaId, ext) => ({ secureUrl: `local://${postId}/${mediaId}.${ext}`, publicId: mediaId }),
+      resolve: async () => { throw new Error("unused"); },
+      remove: async () => undefined
+    },
+    imageModerator: {
+      assertAllowed: async (_files, _signal, opts) => {
+        assert.equal(opts?.mode, "publish");
+        return { sensitiveDocument: true };
+      }
+    }
+  });
+
+  const result = await customService.submitPostWithMedia("finder-1", {
+    type: "FOUND",
+    title: "Nhặt được ví màu đen",
+    description: "Ví màu đen nhặt được ở thư viện FPTU.",
+    categoryId: "cat-1",
+    areaId: "area-1",
+    contactInfo: "0900000000",
+    lostFoundAt: new Date()
+  }, [jpg], viewer("finder-1"));
+
+  assert.equal(createdInput?.status, "OPEN");
+  assert.equal(createdInput?.visibilityMode, "PRIVATE_DETAILS");
+  assert.equal(savedMedia.length, 1);
+  assert.equal(result.visibilityMode, "PRIVATE_DETAILS");
+});
+
+test("uploadMedia hides post and bans user when uploaded image has severe violation", async () => {
+  let updatedPayload: any = null;
+  let savedCount = 0;
+  let banCalls = 0;
+  const jpg = { buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), size: 6, mimetype: "image/jpeg" };
+  const customService = createTestPostUseCases({
+    postRepository: {
+      ...postRepository,
+      findOwnedById: async (id, userId) => post({ id, userId, status: "OPEN" }),
+      updatePost: async (_id, input) => { updatedPayload = input; }
+    },
+    mediaStorage: {
+      save: async () => { savedCount++; return { secureUrl: "local://x", publicId: "x" }; },
+      resolve: async () => { throw new Error("unused"); },
+      remove: async () => undefined
+    },
+    imageModerator: {
+      assertAllowed: async () => {
+        throw new SevereImageModerationError("dangerous_item", "Blocked weapon");
+      }
+    },
+    moderationEnforcement: {
+      banUserForSevereViolation: async () => {
+        banCalls++;
+        return { banned: true };
+      }
+    }
+  });
+
+  await assert.rejects(
+    () => customService.uploadMedia("11111111-1111-4111-8111-111111111111", "owner-id", { mediaKind: "ITEM" }, jpg, viewer("owner-id")),
+    (error: unknown) => error instanceof AppError && error.code === "forbidden" && error.errorCode === ACCOUNT_BANNED_CODE
+  );
+
+  assert.equal(savedCount, 0);
+  assert.equal(updatedPayload?.status, "HIDDEN");
+  assert.equal(banCalls, 1);
+});
+
+test("updatePost hides post and bans user on severe text violation", async () => {
+  let updatedPayload: any = null;
+  let banCalls = 0;
+  const customService = createTestPostUseCases({
+    postRepository: {
+      ...postRepository,
+      findOwnedByIdForUpdate: async () => post({ status: "OPEN", userId: "owner-id" }),
+      findActiveCategory: async () => "cat-1",
+      findActiveArea: async () => "area-id",
+      findActiveBuilding: async () => ({ id: "building-id", areaId: "area-id" }),
+      updatePost: async (_id, input) => { updatedPayload = input; }
+    },
+    moderationEnforcement: {
+      banUserForSevereViolation: async () => {
+        banCalls++;
+        return { banned: true };
+      }
+    }
+  });
+
+  await assert.rejects(
+    () => customService.updatePost("11111111-1111-4111-8111-111111111111", "owner-id", {
+      title: "Hộp bao cao su Durex",
+      description: "Ai làm rơi hộp bao cao su liên hệ lại nhé."
+    }, viewer("owner-id")),
+    (error: unknown) => error instanceof AppError && error.code === "forbidden" && error.errorCode === ACCOUNT_BANNED_CODE
+  );
+
+  assert.equal(updatedPayload?.status, "HIDDEN");
+  assert.equal(banCalls, 1);
+});
+
+test("updatePost allows editing an already PRIVATE_DETAILS LOST post and validates time range", async () => {
+  let updatedTitle: string | undefined;
+  const start = "2026-09-01T10:00:00.000Z";
+  const customService = createTestPostUseCases({
+    postRepository: {
+      ...postRepository,
+      findOwnedByIdForUpdate: async () => post({ type: "LOST", visibilityMode: "PRIVATE_DETAILS", status: "OPEN", userId: "owner-id", lostFoundAt: start }),
+      findOwnedById: async (id, userId) => post({ id, userId, type: "LOST", visibilityMode: "PRIVATE_DETAILS", title: updatedTitle ?? "Rơi CCCD", lostFoundAt: start }),
+      findActiveCategory: async () => "cat-1",
+      findActiveArea: async () => "area-id",
+      findActiveBuilding: async () => ({ id: "building-id", areaId: "area-id" }),
+      updatePost: async (_id, input) => { updatedTitle = input.title; }
+    }
+  });
+
+  await assert.rejects(
+    () => customService.updatePost("11111111-1111-4111-8111-111111111111", "owner-id", {
+      lostFoundEndAt: new Date("2026-09-01T08:00:00.000Z")
+    }, viewer("owner-id")),
+    (error: unknown) => error instanceof AppError && error.code === "invalid_input"
+  );
+
+  const updated = await customService.updatePost("11111111-1111-4111-8111-111111111111", "owner-id", {
+    title: "Rơi CCCD gần thư viện",
+    lostFoundEndAt: new Date("2026-09-01T12:00:00.000Z")
+  }, viewer("owner-id"));
+  assert.equal(updated.title, "Rơi CCCD gần thư viện");
+  assert.equal(updated.visibilityMode, "PRIVATE_DETAILS");
+});
+
+test("uploadMedia skips matching refresh when visual signal extraction fails", async () => {
+  let runForPostCalls = 0;
+  const jpg = { buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), size: 6, mimetype: "image/jpeg" };
+  const customService = createTestPostUseCases({
+    postRepository: {
+      ...postRepository,
+      findOwnedById: async (id, userId) => post({ id, userId, status: "OPEN" }),
+      lockOwnedPostForMedia: async () => ({ id: "post-1", status: "OPEN" }),
+      countMedia: async () => 0,
+      createMedia: async () => undefined,
+      findMedia: async (postId, id) => ({
+        id, postId, ownerId: "owner-id", mediaKind: "ITEM", resourceType: "image", secureUrl: "local://x", publicId: "x",
+        format: "jpeg", bytes: 6, sortOrder: 0, createdAt: "2026-09-01T00:00:00.000Z", postStatus: "OPEN", postVisibilityMode: "PUBLIC", postDeletedAt: null
+      }),
+      updateImageEmbedding: async () => undefined
+    },
+    mediaStorage: {
+      save: async () => ({ secureUrl: "local://x", publicId: "x" }),
+      resolve: async () => { throw new Error("unused"); },
+      remove: async () => undefined
+    },
+    imageAnalyzer: {
+      model: "test",
+      analyze: async () => { throw new AppError("unavailable", "AI unavailable"); }
+    },
+    matchingService: {
+      ...matchingService,
+      runForPost: async () => { runForPostCalls++; return {} as any; }
+    }
+  });
+
+  await customService.uploadMedia("11111111-1111-4111-8111-111111111111", "owner-id", { mediaKind: "ITEM" }, jpg, viewer("owner-id"));
+  assert.equal(runForPostCalls, 0);
 });

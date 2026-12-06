@@ -13,6 +13,10 @@ function formatDate(value: string | null) {
 }
 
 function itemLocation(post: PostSummary) {
+  if (post.transitLocations && post.transitLocations.length > 0) {
+    const first = [post.transitLocations[0].building?.name, post.transitLocations[0].roomText, post.transitLocations[0].customLocation].filter(Boolean).join(" · ");
+    return post.transitLocations.length > 1 ? `Lộ trình ${post.transitLocations.length} điểm (${first}...)` : first;
+  }
   return [post.location.building?.name, post.location.roomText, post.location.area?.name, post.location.customLocation]
     .filter(Boolean)
     .join(" · ") || post.handoverPoint?.name || "Chưa công khai vị trí";
@@ -72,7 +76,7 @@ export function PostCard({ post, showJourney=false }: { post: PostSummary; showJ
       <div className="post-card__title"><h2><Link to={`/posts/${post.id}`}>{post.title}</Link></h2>{post.category?.name && <span>{post.category.name}</span>}</div>
       <div className="post-card__facts">
         <p><MapPin /> {itemLocation(post)}</p>
-        <p><CalendarClock /> {formatDate(post.lostFoundAt)}</p>
+        <p><CalendarClock /> {post.lostFoundEndAt ? `${formatDate(post.lostFoundAt)} - ${formatDate(post.lostFoundEndAt)}` : formatDate(post.lostFoundAt)}</p>
       </div>
       <p className="post-card__description">{post.description ?? "Chi tiết nhận dạng được giữ riêng để hỗ trợ xác minh quyền sở hữu."}</p>
       {post.canEdit && post.matchSummary && <Link className="post-card__match-summary" to={`/posts/${post.id}/matches`}>

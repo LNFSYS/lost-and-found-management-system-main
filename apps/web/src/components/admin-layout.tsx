@@ -5,6 +5,7 @@ import { useNetworkStatus } from "../hooks/use-network-status";
 
 export const adminTabs = [
   { id: "operations", label: "Vận hành", icon: ShieldCheck },
+  { id: "posts", label: "Quản lý bài viết", icon: FileText },
   { id: "radar", label: "Radar Điểm nóng", icon: Radar },
   { id: "moderation", label: "Moderation", icon: FileText },
   { id: "users", label: "Người dùng", icon: UsersRound },
@@ -28,7 +29,7 @@ export function AdminLayout() {
   const isAdmin = Boolean(user?.roles.includes("ADMIN"));
   const isStaff = Boolean(user?.roles.includes("STAFF"));
   const tabsForUser = isAdmin || isStaff
-    ? adminTabs.filter(tab => isAdmin || tab.id !== "users")
+    ? adminTabs.filter(tab => tab.id !== "configs" && (isAdmin || tab.id !== "users"))
     : [];
   const activeTab = location.pathname === "/admin" ? selectedAdminTab(searchParams.get("tab")) : null;
 
@@ -53,7 +54,10 @@ export function AdminLayout() {
     </aside>
     <main className="admin-main">
       <header className="admin-workspace-bar">
-        <span><ShieldCheck size={17} /> {isAdmin ? "Quản trị" : "Nội bộ"}</span>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+
+          <span><ShieldCheck size={17} /> {isAdmin ? "Quản trị" : "Nội bộ"}</span>
+        </div>
       </header>
       {!online && <div className="offline-banner" role="status">Bạn đang offline. Thao tác gửi mới cần kết nối mạng.</div>}
       <Outlet />

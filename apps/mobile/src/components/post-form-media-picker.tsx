@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,7 +14,9 @@ import * as ImagePicker from "expo-image-picker";
 import { colors, radii, spacing } from "@/constants/theme";
 import { SecureImage } from "@/components/secure-image";
 import {
+  getApiErrorCode,
   getApiErrorMessage,
+  getApiErrorStatus,
   postService,
   type ImageAnalysisResult,
   type MobileImageFile,
@@ -29,7 +31,7 @@ export interface ApplyAiDraftPayload {
   suggestedCategoryId?: string | null;
   visualAttributes: string[];
   visibleText: string[];
-  confidence: number;
+  confidence: number | null;
 }
 
 export interface PostFormMediaPickerProps {
@@ -62,6 +64,7 @@ export function PostFormMediaPicker({
 }: PostFormMediaPickerProps) {
   const [sourceModalVisible, setSourceModalVisible] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [activeProvider, setActiveProvider] = useState<"gemini" | "deepseek">("gemini");
   const [analysisStepIndex, setAnalysisStepIndex] = useState(0);
   const [aiResult, setAiResult] = useState<ImageAnalysisResult | null>(initialAiResult);
   const [prevInitialAiResult, setPrevInitialAiResult] = useState(initialAiResult);
@@ -214,7 +217,9 @@ export function PostFormMediaPicker({
     [disabled, isAnalyzing, images, onChangeImages]
   );
 
-  const handleAnalyzeImages = useCallback(async () => {
+  const analyzeRef = useRef<(provider: "gemini" | "deepseek") => Promise<void>>(async () => {});
+
+  const handleAnalyzeImages = useCallback(async (provider: "gemini" | "deepseek") => {
     if (disabled || isAnalyzing) return;
     if (images.length === 0) {
       Alert.alert(
@@ -227,20 +232,40 @@ export function PostFormMediaPicker({
     setAiError(null);
     setAnalysisStepIndex(0);
     setIsAnalyzing(true);
+    setActiveProvider(provider);
     setDraftApplied(false);
 
     try {
-      const result = await postService.analyzePostImage(postType, images);
+      const result = await postService.analyzePostImage(postType, images, provider);
       setAiResult(result);
       onAnalysisSuccess?.(result);
     } catch (error) {
       const msg = getApiErrorMessage(error);
+      const apiCode = getApiErrorCode(error);
+      const status = getApiErrorStatus(error);
       setAiError(msg);
-      Alert.alert("Phân tích ảnh thất bại", msg);
+      if (provider === "gemini" && (status === 429 || apiCode === "GEMINI_QUOTA_EXCEEDED")) {
+        Alert.alert(
+          "Gemini đã hết lượt hoặc đang quá tải",
+          "Gemini hiện đã hết lượt sử dụng hoặc đang quá tải. Hãy sử dụng DeepSeek (Recommended) để phân tích ảnh.",
+          [
+            { text: "Đóng", style: "cancel" },
+            { text: "Dùng DeepSeek (Recommended)", onPress: () => void analyzeRef.current("deepseek") },
+          ]
+        );
+      } else if (apiCode === "SEVERE_CONTENT_WARNING") {
+        Alert.alert("Cảnh báo nội dung vi phạm", msg, [{ text: "Tôi đã hiểu", style: "cancel" }]);
+      } else {
+        Alert.alert("Phân tích ảnh thất bại", msg);
+      }
     } finally {
       setIsAnalyzing(false);
     }
   }, [disabled, isAnalyzing, images, postType, onAnalysisSuccess]);
+
+  useEffect(() => {
+    analyzeRef.current = handleAnalyzeImages;
+  }, [handleAnalyzeImages]);
 
   const handleApplyAiDraft = useCallback(() => {
     if (!aiResult) return;
@@ -250,7 +275,7 @@ export function PostFormMediaPicker({
       suggestedCategoryId: aiResult.suggestedCategory?.id ?? null,
       visualAttributes: aiResult.visualAttributes || [],
       visibleText: aiResult.visibleText || [],
-      confidence: aiResult.confidence ?? 0.85,
+      confidence: aiResult.confidence ?? null,
     });
     setDraftApplied(true);
   }, [aiResult, onApplyAiDraft]);
@@ -356,6 +381,21 @@ export function PostFormMediaPicker({
       </View>
 
       {/* Helper text under grid */}
+      {(["gemini", "deepseek"] as const).map(provider => <Pressable
+        key={provider} accessibilityRole="button"
+        accessibilityLabel={provider === "gemini" ? "Phân tích bằng Gemini" : "Phân tích bằng DeepSeek (Recommended)"}
+        disabled={disabled || isAnalyzing || images.length === 0}
+        onPress={() => void handleAnalyzeImages(provider)}
+        style={[styles.reAnalyzeBtn, { marginTop: 8, opacity: disabled || isAnalyzing || images.length === 0 ? 0.5 : 1 }]}
+      >
+        <Text style={styles.reAnalyzeBtnText}>
+          {isAnalyzing && activeProvider === provider
+            ? `Đang phân tích bằng ${provider === "gemini" ? "Gemini" : "DeepSeek"}`
+            : provider === "gemini"
+              ? "Phân tích bằng Gemini"
+              : "Phân tích bằng DeepSeek (Recommended)"}
+        </Text>
+      </Pressable>)}
       <Text style={styles.instructionNote}>
         Mẹo: Chọn góc chụp sáng rõ, bao quát toàn bộ đồ vật và các chi tiết đặc biệt (logo, tem, số hiệu, vết xước) để AI nhận dạng chính xác nhất.
       </Text>
@@ -399,21 +439,21 @@ export function PostFormMediaPicker({
                 <MaterialCommunityIcons name="creation" size={18} color="#7C3AED" />
               </View>
               <View>
-                <Text style={styles.aiResultHeaderTitle}>Gợi ý từ AI Vision (DINOv2)</Text>
+                <Text style={styles.aiResultHeaderTitle}>Gợi ý phân tích ảnh</Text>
                 <Text style={styles.aiModelTag}>
                   Mô hình: {aiResult.model || "dinov2_vits14 + easyocr"}
                 </Text>
               </View>
             </View>
 
-            {typeof aiResult.confidence === "number" && (
+            {typeof aiResult.confidence === "number" ? (
               <View style={styles.confidenceBadge}>
                 <MaterialCommunityIcons name="check-decagram" size={13} color={colors.success} />
                 <Text style={styles.confidenceText}>
                   {Math.round(aiResult.confidence * 100)}% tin cậy
                 </Text>
               </View>
-            )}
+            ) : <Text style={styles.confidenceText}>Chưa có điểm tin cậy</Text>}
           </View>
 
           {/* Suggested Category */}
@@ -530,7 +570,7 @@ export function PostFormMediaPicker({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Phân tích lại"
-                onPress={handleAnalyzeImages}
+                onPress={() => void handleAnalyzeImages(activeProvider)}
                 disabled={isAnalyzing}
                 style={({ pressed }) => [
                   styles.reAnalyzeBtn,

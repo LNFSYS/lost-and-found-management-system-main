@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { IncidentDateTimeField } from "../components/incident-date-time-field";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -13,7 +14,6 @@ import {
   FolderTree,
   Handshake,
   Layers3,
-  MapPin,
   MapPinned,
   PencilLine,
   Plus,
@@ -22,7 +22,6 @@ import {
   Settings2,
   ShieldCheck,
   Trash2,
-  UploadCloud,
   UserPlus,
   UsersRound,
   X
@@ -30,6 +29,7 @@ import {
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { selectedAdminTab, type AdminTab } from "../components/admin-layout";
 import { CampusRadarDashboard } from "../components/campus-radar-dashboard";
+import { AdminPostsPanel } from "../components/admin-posts-panel";
 import { useAuth } from "../context/auth-context";
 import { api, type AdminAccessRole, type AdminArea, type AdminBuilding, type AdminCatalog, type AdminCategory, type AdminDashboardKpis, type AdminHandoverPoint, type AdminHandoverPointPayload, type AdminModerationReport, type AdminModerationReportDetail, type AdminReportEntityType, type AdminReportStatus, type AdminUser, type AdminUserStatus, type ConfigHistoryEntry, type ConfigValueType, type ModerationActionType, type SystemConfig } from "../services/api";
 
@@ -45,9 +45,6 @@ const emptyHandoverForm = {
   buildingId: "",
   openingHours: "",
   contactInfo: "",
-  mapImageUrl: "",
-  mapPositionX: 50,
-  mapPositionY: 50,
   isActive: true
 };
 const emptyUserForm = { email: "", password: "", fullName: "", studentCode: "", phoneNumber: "", audienceRole: "", accessRole: "USER" as AdminAccessRole, status: "ACTIVE" as AdminUserStatus, reason: "" };
@@ -128,44 +125,13 @@ function CardActions({ active, label, onEdit, onToggle, onDelete }: { active: bo
   </div>;
 }
 
-function HandoverMapPicker({ imageUrl, x, y, onChange }: { imageUrl: string; x: number; y: number; onChange: (position: { x: number; y: number }) => void }) {
-  const surfaceRef = useRef<HTMLDivElement | null>(null);
-
-  function setFromPointer(clientX: number, clientY: number) {
-    const rect = surfaceRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    onChange({
-      x: Number(Math.min(100, Math.max(0, (clientX - rect.left) / rect.width * 100)).toFixed(3)),
-      y: Number(Math.min(100, Math.max(0, (clientY - rect.top) / rect.height * 100)).toFixed(3))
-    });
-  }
-
-  return <div className="handover-map-picker">
-    <div className="handover-map-picker__heading"><strong>Vị trí marker</strong><span>X {x.toFixed(1)}% · Y {y.toFixed(1)}%</span></div>
-    <div
-      ref={surfaceRef}
-      className={`handover-map-picker__surface ${imageUrl ? "has-image" : ""}`}
-      onPointerDown={(event) => {
-        event.currentTarget.setPointerCapture(event.pointerId);
-        setFromPointer(event.clientX, event.clientY);
-      }}
-      onPointerMove={(event) => { if (event.buttons === 1) setFromPointer(event.clientX, event.clientY); }}
-      role="application"
-      aria-label="Bản đồ đặt marker điểm bàn giao"
-    >
-      {imageUrl ? <img src={imageUrl} alt="Bản đồ campus để đặt điểm bàn giao" /> : <div className="handover-map-picker__empty"><MapPinned size={28} /><span>Chọn ảnh map hoặc dùng lưới để đặt vị trí tương đối.</span></div>}
-      <span className="handover-map-picker__pin" style={{ left: `${x}%`, top: `${y}%` }} aria-hidden="true"><MapPin size={22} /></span>
-    </div>
-  </div>;
-}
-
 export function AdminPage() {
   const { user } = useAuth();
   const isAdmin = user?.roles.includes("ADMIN") ?? false;
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const requestedTab = selectedAdminTab(searchParams.get("tab"));
-  const activeTab = !isAdmin && requestedTab === "users" ? "operations" : requestedTab;
+  const activeTab = selectedAdminTab(requestedTab === "configs" || (!isAdmin && requestedTab === "users") ? "operations" : requestedTab);
   useEffect(() => {
     if (!isAdmin && requestedTab === "users") navigate("/admin/staff", { replace: true });
   }, [isAdmin, navigate, requestedTab]);
@@ -206,9 +172,6 @@ export function AdminPage() {
   const [buildingEditingId, setBuildingEditingId] = useState<string | null>(null);
   const [handoverForm, setHandoverForm] = useState(emptyHandoverForm);
   const [handoverEditingId, setHandoverEditingId] = useState<string | null>(null);
-  const [handoverMapFile, setHandoverMapFile] = useState<File | null>(null);
-  const [handoverMapPreview, setHandoverMapPreview] = useState("");
-  const [handoverMapTouched, setHandoverMapTouched] = useState(false);
 
   async function loadCatalog(silent = false) {
     if (!silent) setPendingAction("load");
@@ -284,7 +247,6 @@ export function AdminPage() {
     return Promise.all([
       loadCatalog(),
       ...(isAdmin ? [loadUsers(userFilters, true)] : []),
-      loadConfigs(configFilters, true),
       loadReports(reportFilters, true),
       loadKpis(kpiFilters, true)
     ]).finally(() => setPendingAction(""));
@@ -604,9 +566,6 @@ export function AdminPage() {
   function resetHandoverForm() {
     setHandoverForm(emptyHandoverForm);
     setHandoverEditingId(null);
-    setHandoverMapFile(null);
-    setHandoverMapPreview("");
-    setHandoverMapTouched(false);
   }
 
   async function submitCategory(event: FormEvent) {
@@ -640,15 +599,10 @@ export function AdminPage() {
         buildingId: handoverForm.buildingId || null,
         openingHours: handoverForm.openingHours.trim() || null,
         contactInfo: handoverForm.contactInfo.trim() || null,
-        mapPositionX: handoverForm.mapPositionX,
-        mapPositionY: handoverForm.mapPositionY,
         isActive: handoverForm.isActive
       };
-      if (!handoverEditingId || (handoverMapTouched && !handoverMapFile)) payload.mapImageUrl = handoverForm.mapImageUrl.trim() || null;
-      const point = handoverEditingId
-        ? await api.updateAdminHandoverPoint(handoverEditingId, payload)
-        : await api.createAdminHandoverPoint(payload);
-      if (handoverMapFile) await api.uploadAdminHandoverMap(point.id, handoverMapFile);
+      if (handoverEditingId) await api.updateAdminHandoverPoint(handoverEditingId, payload);
+      else await api.createAdminHandoverPoint(payload);
       setNotice(handoverEditingId ? "Đã cập nhật điểm bàn giao" : "Đã tạo điểm bàn giao");
       resetHandoverForm();
       await loadCatalog(true);
@@ -687,28 +641,8 @@ export function AdminPage() {
       buildingId: point.buildingId ?? "",
       openingHours: point.openingHours ?? "",
       contactInfo: point.contactInfo ?? "",
-      mapImageUrl: point.mapImageUrl ?? "",
-      mapPositionX: point.mapPositionX ?? 50,
-      mapPositionY: point.mapPositionY ?? 50,
       isActive: point.isActive
     });
-    setHandoverMapFile(null);
-    setHandoverMapPreview(point.mapImageUrl ?? "");
-    setHandoverMapTouched(false);
-  }
-
-  function selectHandoverMap(file?: File) {
-    if (!file) return;
-    if (!(["image/jpeg", "image/png", "image/webp"].includes(file.type)) || file.size > 2 * 1024 * 1024) {
-      setError("Ảnh map phải là JPEG, PNG hoặc WebP và không vượt quá 2 MB");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => setHandoverMapPreview(typeof reader.result === "string" ? reader.result : "");
-    reader.readAsDataURL(file);
-    setHandoverMapFile(file);
-    setHandoverMapTouched(true);
-    setError("");
   }
 
   function deleteCategory(category: AdminCategory) {
@@ -763,8 +697,8 @@ export function AdminPage() {
           <strong>{kpis?.filters.days ?? 0} ngày</strong>
         </div>
         <form className="admin-reporting-filters" onSubmit={applyKpiFilters}>
-          <label className="input-field"><span>Từ ngày</span><input type="date" value={kpiFilters.from} onChange={(event) => setKpiFilters({ ...kpiFilters, from: event.target.value })} required /></label>
-          <label className="input-field"><span>Đến ngày</span><input type="date" value={kpiFilters.to} onChange={(event) => setKpiFilters({ ...kpiFilters, to: event.target.value })} required /></label>
+          <label className="input-field"><span>Từ ngày</span><IncidentDateTimeField type="date" value={kpiFilters.from} onChange={(event) => setKpiFilters({ ...kpiFilters, from: event.target.value })} required /></label>
+          <label className="input-field"><span>Đến ngày</span><IncidentDateTimeField type="date" value={kpiFilters.to} onChange={(event) => setKpiFilters({ ...kpiFilters, to: event.target.value })} required /></label>
           <button className="secondary-button" disabled={pendingAction === "kpis"}><Filter size={17} /> Lọc KPI</button>
         </form>
 
@@ -837,6 +771,7 @@ export function AdminPage() {
     </div>}
 
     {activeTab === "radar" && <CampusRadarDashboard />}
+    {activeTab === "posts" && <AdminPostsPanel />}
 
     {activeTab === "moderation" && <div className="admin-operations-layout admin-moderation-layout">
       <section className="admin-panel admin-panel--list admin-reports-panel">
@@ -1223,32 +1158,6 @@ export function AdminPage() {
             <label className="input-field"><span>Giờ hoạt động</span><input value={handoverForm.openingHours} onChange={(event) => setHandoverForm({ ...handoverForm, openingHours: event.target.value })} placeholder="08:00 - 17:30" maxLength={255} /></label>
             <label className="input-field"><span>Đơn vị / người phụ trách</span><input value={handoverForm.contactInfo} onChange={(event) => setHandoverForm({ ...handoverForm, contactInfo: event.target.value })} placeholder="Phòng CTSV · 0236..." maxLength={255} /></label>
           </div>
-          <label className="input-field"><span>URL ảnh map (tùy chọn)</span><input
-            value={handoverForm.mapImageUrl.startsWith("data:") ? "" : handoverForm.mapImageUrl}
-            onChange={(event) => {
-              const mapImageUrl = event.target.value;
-              setHandoverForm({ ...handoverForm, mapImageUrl });
-              setHandoverMapPreview(mapImageUrl);
-              setHandoverMapFile(null);
-              setHandoverMapTouched(true);
-            }}
-            placeholder={handoverForm.mapImageUrl.startsWith("data:") ? "Ảnh tải lên hiện tại đang được sử dụng" : "https://... hoặc /campus-map.jpg"}
-          /></label>
-          <div className="handover-map-actions">
-            <label className="secondary-button handover-map-upload"><UploadCloud size={17} /> Chọn ảnh map<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => selectHandoverMap(event.target.files?.[0])} /></label>
-            {(handoverMapPreview || handoverForm.mapImageUrl) && <button type="button" className="secondary-button" onClick={() => {
-              setHandoverMapFile(null);
-              setHandoverMapPreview("");
-              setHandoverMapTouched(true);
-              setHandoverForm({ ...handoverForm, mapImageUrl: "" });
-            }}><X size={17} /> Bỏ ảnh</button>}
-          </div>
-          <p className="admin-hint">JPEG, PNG hoặc WebP, tối đa 2 MB. Kéo trực tiếp marker trên ảnh hoặc nhập tọa độ bên dưới.</p>
-          <HandoverMapPicker imageUrl={handoverMapPreview || handoverForm.mapImageUrl} x={handoverForm.mapPositionX} y={handoverForm.mapPositionY} onChange={({ x, y }) => setHandoverForm({ ...handoverForm, mapPositionX: x, mapPositionY: y })} />
-          <div className="admin-form-pair">
-            <label className="input-field"><span>Tọa độ X (%)</span><input type="number" min={0} max={100} step="0.001" value={handoverForm.mapPositionX} onChange={(event) => setHandoverForm({ ...handoverForm, mapPositionX: Number(event.target.value) })} required /></label>
-            <label className="input-field"><span>Tọa độ Y (%)</span><input type="number" min={0} max={100} step="0.001" value={handoverForm.mapPositionY} onChange={(event) => setHandoverForm({ ...handoverForm, mapPositionY: Number(event.target.value) })} required /></label>
-          </div>
           <label className="admin-check"><input type="checkbox" checked={handoverForm.isActive} onChange={(event) => setHandoverForm({ ...handoverForm, isActive: event.target.checked })} /><span>Cho phép người dùng chọn điểm này</span></label>
           <div className="admin-form-actions">
             {handoverEditingId && <button type="button" className="secondary-button" onClick={resetHandoverForm}><X size={17} /> Hủy</button>}
@@ -1264,7 +1173,6 @@ export function AdminPage() {
           {catalog?.handoverPoints.map((point) => <article className="admin-entity-card admin-handover-card" key={point.id}>
             <StatusBadge active={point.isActive} />
             <CardActions active={point.isActive} label={point.name} onEdit={() => editHandover(point)} onToggle={() => void runAction("toggle", () => api.updateAdminHandoverPoint(point.id, { isActive: !point.isActive }), point.isActive ? "Đã tạm đóng điểm bàn giao" : "Đã mở lại điểm bàn giao")} onDelete={() => deleteHandover(point)} />
-            {point.mapImageUrl && <div className="admin-handover-card__map"><img src={point.mapImageUrl} alt="" /><span style={{ left: `${point.mapPositionX ?? 50}%`, top: `${point.mapPositionY ?? 50}%` }}><MapPin size={14} /></span></div>}
             <h3>{point.name}</h3>
             <p>{point.address}</p>
             <dl className="admin-handover-meta">
@@ -1276,7 +1184,7 @@ export function AdminPage() {
             {point.activeAppointments > 0 && <p className="admin-delete-lock">Không thể xóa khi lịch hẹn còn hoạt động.</p>}
           </article>)}
         </div>
-        {!catalog?.handoverPoints.length && <div className="admin-empty"><MapPinned size={28} /><strong>Chưa có điểm bàn giao</strong><span>Tạo điểm đầu tiên và đặt marker trên bản đồ campus.</span></div>}
+        {!catalog?.handoverPoints.length && <div className="admin-empty"><MapPinned size={28} /><strong>Chưa có điểm bàn giao</strong><span>Tạo điểm bàn giao đầu tiên để bắt đầu.</span></div>}
       </section>
     </div>}
   </section>;

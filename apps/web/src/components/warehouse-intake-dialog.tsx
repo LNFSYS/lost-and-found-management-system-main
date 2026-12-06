@@ -1,5 +1,7 @@
+import "./warehouse-confirmation.css";
+import { IncidentDateTimeField } from "./incident-date-time-field";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Bot, CheckCircle2, Eye, ImagePlus, Info, LoaderCircle, ScanLine, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
+import { CheckCircle2, Eye, ImagePlus, Info, LoaderCircle, ScanLine, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import { api, ApiError, type ClaimHistoryResponse, type ClaimStatus, type CustodyIntakeContext, type CustodyRequest, type DamageAnalysisResult, type WarehouseCatalog, type WarehouseConversationExtraction, type WarehouseItem } from "../services/api";
 import { WarehouseImageGallery, WarehouseImageView } from "./warehouse-images";
 import { WarehouseConversationChat } from "./warehouse-conversation-chat";
@@ -133,6 +135,14 @@ export function WarehouseIntakeDialog({ request, catalog, onClose, onReceived }:
     applyText("finderContact", fields.finderContact);
     applyText("conditionNotes", fields.conditionNotes);
     applyText("accessories", fields.accessories);
+    if (fields.receivedAt) {
+      const instant = new Date(fields.receivedAt);
+      if (Number.isFinite(instant.getTime())) {
+        // datetime-local uses browser time; preserve the exact instant when saving.
+        const pad = (value: number) => String(value).padStart(2, "0");
+        applyText("receivedAt", `${instant.getFullYear()}-${pad(instant.getMonth() + 1)}-${pad(instant.getDate())}T${pad(instant.getHours())}:${pad(instant.getMinutes())}`);
+      }
+    }
     if (fields.receivedQuantity !== null && !manuallyEditedFields.current.has("receivedQuantity")) patch.receivedQuantity = String(fields.receivedQuantity);
     if (!Object.keys(patch).length) return;
     setForm(previous => ({ ...previous, ...patch }));
@@ -260,7 +270,7 @@ export function WarehouseIntakeDialog({ request, catalog, onClose, onReceived }:
           <div className="intake-workspace-left">
             {loading && <p role="status">Đang tải thông tin bài gốc...</p>}
             {context && (
-              <section className="intake-card intake-card--source">
+              <section className="intake-card intake-card--source intake-source">
                 <h4 className="intake-card__title">
                   <span className="intake-card__icon"><Info size={16} /></span>
                   Thông tin bài đăng gốc
@@ -373,7 +383,7 @@ export function WarehouseIntakeDialog({ request, catalog, onClose, onReceived }:
                 </button>
                 <button type="button" className="secondary-button" disabled={Boolean(busy) || !photos.length} onClick={() => void analyze()}>
                   <ScanLine size={16} />
-                  Gợi ý danh mục (AI)
+                  Phân tích ảnh
                 </button>
               </div>
               {fieldError("intakeImageIds")}
@@ -446,13 +456,9 @@ export function WarehouseIntakeDialog({ request, catalog, onClose, onReceived }:
               </section>
             )}
 
-            <section className="intake-card">
-              <h4 className="intake-card__title">
-                <span className="intake-card__icon"><Bot size={16} /></span>
-                Trợ lý AI đối chiếu tại quầy
-              </h4>
+            <div className="intake-ai-floating">
               <WarehouseConversationChat mode="INTAKE" intakeKind={request ? "CUSTODY_REQUEST" : "WALK_IN"} onExtraction={applyConversationExtraction} onImagesSelected={files => void upload(files)} disabled={Boolean(busy) || loading} allowImages={true} />
-            </section>
+            </div>
           </div>
 
           {/* CỘT PHẢI: FORM NHẬP HỒ SƠ KHO */}
@@ -489,9 +495,9 @@ export function WarehouseIntakeDialog({ request, catalog, onClose, onReceived }:
               <label className="input-field" style={{ margin: 0 }}><span>Phụ kiện thực nhận *</span><textarea rows={2} value={form.accessories} onChange={event => change("accessories", event.target.value)} placeholder="Ghi phụ kiện hoặc 'Không có'..." />{fieldError("accessories")}</label>
             </div>
 
-            <label className="input-field" style={{ margin: 0 }}><span>Thời gian nhận thực tế</span><input type="datetime-local" value={form.receivedAt} onChange={event => change("receivedAt", event.target.value)} />{fieldError("receivedAt")}{fieldError("confirmedHandoverAt")}</label>
+            <label className="input-field" style={{ margin: 0 }}><span>Thời gian nhận thực tế</span><IncidentDateTimeField type="datetime-local" value={form.receivedAt} onChange={event => change("receivedAt", event.target.value)} />{fieldError("receivedAt")}{fieldError("confirmedHandoverAt")}</label>
 
-            <label className="intake-confirm" style={{ marginTop: "4px" }}>
+            <label className="warehouse-confirmation" style={{ marginTop: "4px" }}>
               <input type="checkbox" checked={confirmed} disabled={Boolean(busy)} onChange={event => { setConfirmed(event.target.checked); setErrors(prev => ({ ...prev, confirmed: "", physicalReviewConfirmed: "" })); }} />
               <span>Tôi đã đối chiếu vật phẩm, số lượng, phụ kiện và ảnh tình trạng tại quầy.</span>
             </label>
