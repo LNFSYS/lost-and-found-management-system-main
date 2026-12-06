@@ -766,7 +766,7 @@ export function StoryPostForm({
                       <div className="story-route-stop__time-range">
                         <div className="story-route-stop__time-cell" title="Giờ bắt đầu có mặt tại chặng này">
                           <label htmlFor={`stop-${stop.tempId}-start`} className="story-route-stop__time-label">Từ</label>
-                          <input
+                          <IncidentDateTimeField
                             id={`stop-${stop.tempId}-start`}
                             type="time"
                             value={stop.startTime || ""}
@@ -796,7 +796,7 @@ export function StoryPostForm({
                         <span className="story-route-stop__time-arrow">→</span>
                         <div className="story-route-stop__time-cell" title="Giờ rời khỏi chặng này (sau giờ bắt đầu)">
                           <label htmlFor={`stop-${stop.tempId}-end`} className="story-route-stop__time-label">Đến</label>
-                          <input
+                          <IncidentDateTimeField
                             id={`stop-${stop.tempId}-end`}
                             type="time"
                             value={stop.endTime || ""}

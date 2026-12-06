@@ -1,3 +1,4 @@
+import { IncidentDateTimeField } from "./incident-date-time-field";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CheckCircle2, Eye, ImagePlus, Info, LoaderCircle, ScanLine, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import { api, ApiError, type ClaimHistoryResponse, type ClaimStatus, type CustodyIntakeContext, type CustodyRequest, type DamageAnalysisResult, type WarehouseCatalog, type WarehouseConversationExtraction, type WarehouseItem } from "../services/api";
@@ -493,7 +494,7 @@ export function WarehouseIntakeDialog({ request, catalog, onClose, onReceived }:
               <label className="input-field" style={{ margin: 0 }}><span>Phụ kiện thực nhận *</span><textarea rows={2} value={form.accessories} onChange={event => change("accessories", event.target.value)} placeholder="Ghi phụ kiện hoặc 'Không có'..." />{fieldError("accessories")}</label>
             </div>
 
-            <label className="input-field" style={{ margin: 0 }}><span>Thời gian nhận thực tế</span><input type="datetime-local" value={form.receivedAt} onChange={event => change("receivedAt", event.target.value)} />{fieldError("receivedAt")}{fieldError("confirmedHandoverAt")}</label>
+            <label className="input-field" style={{ margin: 0 }}><span>Thời gian nhận thực tế</span><IncidentDateTimeField type="datetime-local" value={form.receivedAt} onChange={event => change("receivedAt", event.target.value)} />{fieldError("receivedAt")}{fieldError("confirmedHandoverAt")}</label>
 
             <label className="intake-confirm" style={{ marginTop: "4px" }}>
               <input type="checkbox" checked={confirmed} disabled={Boolean(busy)} onChange={event => { setConfirmed(event.target.checked); setErrors(prev => ({ ...prev, confirmed: "", physicalReviewConfirmed: "" })); }} />

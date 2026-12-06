@@ -1,3 +1,4 @@
+import { IncidentDateTimeField } from "../components/incident-date-time-field";
 import { ArrowRight, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ImageOff, MapPin, MessageCircle, PackageCheck, RotateCw, ShieldAlert, UserRound, X, XCircle, ZoomIn } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -165,7 +166,7 @@ export function AppointmentWorkspace({ claimId, appointmentId, embedded = false,
     </>:<>
       {!canPropose && <p role="status">Vật phẩm đang chuyển sang kho. Lịch hẹn trực tiếp chỉ được xem; việc tiếp nhận và trả đồ sẽ do Staff xử lý.</p>}
       {claimId&&canPropose&&!items.some(a=>["PENDING","ACCEPTED","RESCHEDULED"].includes(a.status))&&<form className="workflow-proposal" onSubmit={e=>void create(e)}><h2>Đề xuất lịch mới</h2>
-        <label>Thời gian hẹn<input required type="datetime-local" min={formatLocalDatetimeInput()} value={date} disabled={busy} onChange={e=>setDate(e.target.value)}/></label>
+        <label>Thời gian hẹn<IncidentDateTimeField required type="datetime-local" min={formatLocalDatetimeInput()} value={date} disabled={busy} onChange={e=>setDate(e.target.value)}/></label>
         <fieldset className="appointment-location-choice" disabled={busy}><legend>Địa điểm</legend>
           <label><input type="radio" name="appointment-location" checked={locationMode==="point"} onChange={()=>setLocationMode("point")}/> Điểm bàn giao</label>
           <label><input type="radio" name="appointment-location" checked={locationMode==="custom"} onChange={()=>setLocationMode("custom")}/> Địa điểm riêng</label>

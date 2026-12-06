@@ -1,3 +1,4 @@
+import { IncidentDateTimeField } from "./incident-date-time-field";
 import { AlertTriangle, CalendarDays, CheckCircle2, Clock3, FileText, HelpCircle, LoaderCircle, LockKeyhole, PackageCheck, RotateCw, ShieldAlert, ShieldCheck, X, XCircle } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { ClaimAppointmentDialog } from "./claim-appointment-dialog";
@@ -236,7 +237,7 @@ export function ClaimVerificationPanel({ claim, verification, loading, loadError
             </select>
           </label>
           <label htmlFor="claim-custody-requested-at">Ngày, giờ dự kiến mang vật phẩm đến quầy <span className="required-star">*</span>
-            <input id="claim-custody-requested-at" type="datetime-local" value={requestedIntakeAt} onChange={event => setRequestedIntakeAt(event.target.value)} required />
+            <IncidentDateTimeField id="claim-custody-requested-at" type="datetime-local" value={requestedIntakeAt} onChange={event => setRequestedIntakeAt(event.target.value)} required />
           </label>
           {!loadingHandoverPoints && handoverPoints.length === 0 && <small className="field-hint">Hiện chưa có quầy bàn giao nào đang hoạt động.</small>}
           <label htmlFor="claim-custody-reason">Ghi chú / Lời nhắn cho Staff

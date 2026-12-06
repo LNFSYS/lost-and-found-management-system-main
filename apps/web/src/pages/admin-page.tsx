@@ -1,3 +1,4 @@
+import { IncidentDateTimeField } from "../components/incident-date-time-field";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
@@ -696,8 +697,8 @@ export function AdminPage() {
           <strong>{kpis?.filters.days ?? 0} ngày</strong>
         </div>
         <form className="admin-reporting-filters" onSubmit={applyKpiFilters}>
-          <label className="input-field"><span>Từ ngày</span><input type="date" value={kpiFilters.from} onChange={(event) => setKpiFilters({ ...kpiFilters, from: event.target.value })} required /></label>
-          <label className="input-field"><span>Đến ngày</span><input type="date" value={kpiFilters.to} onChange={(event) => setKpiFilters({ ...kpiFilters, to: event.target.value })} required /></label>
+          <label className="input-field"><span>Từ ngày</span><IncidentDateTimeField type="date" value={kpiFilters.from} onChange={(event) => setKpiFilters({ ...kpiFilters, from: event.target.value })} required /></label>
+          <label className="input-field"><span>Đến ngày</span><IncidentDateTimeField type="date" value={kpiFilters.to} onChange={(event) => setKpiFilters({ ...kpiFilters, to: event.target.value })} required /></label>
           <button className="secondary-button" disabled={pendingAction === "kpis"}><Filter size={17} /> Lọc KPI</button>
         </form>
 

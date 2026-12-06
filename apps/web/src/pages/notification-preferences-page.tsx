@@ -1,3 +1,4 @@
+import { IncidentDateTimeField } from "../components/incident-date-time-field";
 import { BellRing, Clock3, Save } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { api, type NotificationCategory, type NotificationChannelPreferences, type NotificationEmailMode, type NotificationEmailPreferences } from "../services/api";
@@ -159,8 +160,8 @@ export function NotificationPreferencesPage() {
           <legend><Clock3 size={18} /> Giờ yên lặng cho email</legend>
           <label className="toggle-line"><input type="checkbox" checked={preferences.quietHoursStart !== null} onChange={(event) => enableQuietHours(event.target.checked)} /> Tạm hoãn email trong khung giờ này</label>
           {preferences.quietHoursStart !== null && <div className="quiet-hours-inputs">
-            <label>Bắt đầu<input type="time" value={preferences.quietHoursStart} onChange={(event) => setPreferences({ ...preferences, quietHoursStart: event.target.value })} required /></label>
-            <label>Kết thúc<input type="time" value={preferences.quietHoursEnd ?? ""} onChange={(event) => setPreferences({ ...preferences, quietHoursEnd: event.target.value })} required /></label>
+            <label>Bắt đầu<IncidentDateTimeField type="time" value={preferences.quietHoursStart} onChange={(event) => setPreferences({ ...preferences, quietHoursStart: event.target.value })} required /></label>
+            <label>Kết thúc<IncidentDateTimeField type="time" value={preferences.quietHoursEnd ?? ""} onChange={(event) => setPreferences({ ...preferences, quietHoursEnd: event.target.value })} required /></label>
             <label>Múi giờ<input value={preferences.timezone} maxLength={64} onChange={(event) => setPreferences({ ...preferences, timezone: event.target.value })} required /></label>
           </div>}
         </fieldset>
