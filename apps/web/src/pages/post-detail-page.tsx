@@ -1,3 +1,4 @@
+import { IncidentDateTimeField } from "../components/incident-date-time-field";
 import { ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Clock3, Eye, FileWarning, History, LoaderCircle, LockKeyhole, MapPin, MessageCircle, PackageCheck, Route, ScanSearch, Tag, Trash2, UserRound, X, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -399,7 +400,7 @@ export function PostDetailPage() {
 
             <label className="input-field">
               <span>Ngày, giờ dự kiến mang vật phẩm đến quầy <strong className="required-star">*</strong></span>
-              <input type="datetime-local" value={requestedIntakeAt} onChange={event => setRequestedIntakeAt(event.target.value)} required />
+              <IncidentDateTimeField type="datetime-local" value={requestedIntakeAt} onChange={event => setRequestedIntakeAt(event.target.value)} required />
             </label>
 
             <label className="input-field">
