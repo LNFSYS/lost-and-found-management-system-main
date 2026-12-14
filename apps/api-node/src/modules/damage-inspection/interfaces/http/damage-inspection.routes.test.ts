@@ -56,11 +56,20 @@ test("damage-inspection routes enforce authentication and role authorization", a
     const unauthRes = await fetch(`${baseUrl}/status`);
     assert.equal(unauthRes.status, 401);
 
-    // 2. Regular user (USER role) -> 403 Forbidden
+    // 2. Regular user (USER role) -> 403 Forbidden on /status, 200 OK on /analyze
     const forbiddenRes = await fetch(`${baseUrl}/status`, {
       headers: { authorization: `Bearer ${makeAccessToken(["USER"])}` }
     });
     assert.equal(forbiddenRes.status, 403);
+
+    const userAnalyzeForm = new FormData();
+    userAnalyzeForm.append("file", new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])], { type: "image/png" }), "user.png");
+    const userAnalyzeRes = await fetch(`${baseUrl}/analyze`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${makeAccessToken(["USER"])}` },
+      body: userAnalyzeForm
+    });
+    assert.equal(userAnalyzeRes.status, 200);
 
     // 3. STAFF role -> 200 OK
     const staffRes = await fetch(`${baseUrl}/status`, {

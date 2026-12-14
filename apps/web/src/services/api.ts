@@ -1372,6 +1372,43 @@ export const api = {
   getAppointment: (id:string,signal?:AbortSignal) => raw<import("./workflow-types").Appointment>(`/appointments/${id}`,{signal}),
   createAppointment: (payload:{claimId:string;proposedAt:string;handoverPointId?:string;customLocation?:string;requestKey:string}) => raw<import("./workflow-types").Appointment>("/appointments",{method:"POST",body:JSON.stringify(payload)}),
   actOnAppointment: (id:string,payload:{action:import("./workflow-types").AppointmentAction;version:number;requestKey:string;physicallyChecked?:boolean;reason?:string}) => raw<import("./workflow-types").Appointment>(`/appointments/${id}/actions`,{method:"POST",body:JSON.stringify(payload)}),
+  getAppointmentMinutes: (id: string, signal?: AbortSignal) => raw<import("./workflow-types").HandoverMinutesResponse>(`/appointments/${id}/minutes`, { signal }),
+  saveAppointmentMinutesDraft: (id: string, payload: {
+    itemTitle?: string;
+    itemQuantity?: number;
+    accessories?: string | null;
+    conditionNotes?: string;
+    handoverContent?: string;
+    handoverLocation?: string;
+    finderFullName?: string;
+    finderPhone?: string;
+    finderCccd?: string;
+    ownerFullName?: string;
+    ownerPhone?: string;
+    ownerCccd?: string;
+    version?: number;
+  }) => raw<import("./workflow-types").HandoverMinutesResponse>(`/appointments/${id}/minutes`, { method: "PUT", body: JSON.stringify(payload) }),
+  confirmAppointmentMinutes: (id: string, payload: {
+    version: number;
+    requestKey: string;
+    physicallyChecked: boolean;
+    itemTitle?: string;
+    itemQuantity?: number;
+    accessories?: string | null;
+    conditionNotes?: string;
+    handoverContent?: string;
+    handoverLocation?: string;
+    finderFullName?: string;
+    finderPhone?: string;
+    finderCccd?: string;
+    ownerFullName?: string;
+    ownerPhone?: string;
+    ownerCccd?: string;
+  }) => raw<{ appointment: import("./workflow-types").Appointment; minutes: import("./workflow-types").HandoverMinutesResponse }>(`/appointments/${id}/minutes/confirm`, { method: "POST", body: JSON.stringify(payload) }),
+  listStaffDirectHandovers: (filters: { status?: string; q?: string; page?: number; pageSize?: number } = {}) =>
+    raw<import("./workflow-types").StaffDirectHandoverListResponse>(`/staff/direct-handovers${queryString(filters)}`),
+  inspectStaffDirectHandover: (appointmentId: string, reason: string) =>
+    raw<import("./workflow-types").StaffDirectHandoverInspectResponse>(`/staff/direct-handovers/${appointmentId}/inspect`, { method: "POST", body: JSON.stringify({ reason }) }),
   getItemJourney: (id:string,filters:{page?:number;asOf?:string}={},signal?:AbortSignal) => raw<import("./workflow-types").Journey>(`/posts/${id}/journey${queryString(filters)}`,{signal}),
   listAudit: (filters:import("./workflow-types").AuditFilter={},signal?:AbortSignal) => raw<{results:import("./workflow-types").ActivityEvent[];total:number}>(`/admin/audit${queryString(filters)}`,{signal}),
   exportAudit: (filters:import("./workflow-types").AuditFilter,format:"csv"|"json") => mediaBlob(`/admin/audit/export${queryString({...filters,format})}`,true,"Không thể xuất nhật ký. Hãy kiểm tra quyền và giới hạn 5.000 sự kiện."),

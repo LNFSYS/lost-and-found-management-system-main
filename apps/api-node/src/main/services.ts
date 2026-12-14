@@ -39,7 +39,7 @@ import { damageInspectionService } from "../modules/damage-inspection/infrastruc
 import { env } from "../shared/infrastructure/config/env.js";
 import { createCloudinaryPrivateMediaStorage } from "../shared/infrastructure/cloudinary-private-media-storage.js";
 import { createPrivateMediaStorage } from "../shared/infrastructure/private-media-storage.js";
-import { id } from "../shared/infrastructure/security.js";
+import { createPiiCipher, id } from "../shared/infrastructure/security.js";
 import type { Persistence } from "./persistence.js";
 
 export function createServices(persistence: Persistence, config: typeof env = env) {
@@ -111,9 +111,32 @@ export function createServices(persistence: Persistence, config: typeof env = en
     validateSession: session => authService.validateAccessSession(session) });
   const chatSocketService = createChatSocketUseCases();
   const callSocketService = createCallSocketUseCases();
+  const piiCipher = createPiiCipher(config.piiEncryptionKey);
   const appointmentService = createAppointmentUseCases({ repository:persistence.appointmentRepository,transaction,id,
     hash:security.hashToken,notifications:notificationRepository,emails:notificationEmailQueue,
-    realtimeNotifier: realtimeService, reminderLeadMinutes:config.appointmentReminderMinutes });
+    piiCipher, adminAuditRepository,
+    realtimeNotifier: realtimeService,
+    chatMessenger: {
+      async postSystemMessage({ claimId, senderId, content, clientMessageId }, tx) {
+        const room = await claimRepository.findRoomByClaim(claimId, tx);
+        if (!room) return null;
+        const message = await claimRepository.createMessage({
+          roomId: room.id,
+          senderId,
+          content,
+          messageType: "SYSTEM",
+          clientMessageId
+        }, tx);
+        return message ? { roomId: room.id, message } : null;
+      },
+      async publishMessage(roomId, message) {
+        await chatSocketService.publishMessage({
+          roomId,
+          message: message as Parameters<typeof chatSocketService.publishMessage>[0]["message"]
+        });
+      }
+    },
+    reminderLeadMinutes:config.appointmentReminderMinutes });
   const custodyDelivery = { notificationRepository, notificationEmailQueue,
     publishCustodyNotification: async (userId: string, notification: import("../modules/notifications/application/index.js").NotificationRecord) => {
       await realtimeService.publishNotification({ userId, notification, workflow: "CUSTODY" });

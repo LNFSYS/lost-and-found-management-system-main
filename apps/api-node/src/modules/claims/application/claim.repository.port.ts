@@ -466,6 +466,7 @@ export interface ClaimRepository {
     roomId: string;
     senderId: string;
     content: string;
+    messageType?: "TEXT" | "IMAGE" | "SYSTEM";
     clientMessageId?: string;
     mediaUrl?: string;
   }, queryable: TransactionContext): Promise<{

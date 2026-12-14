@@ -15,6 +15,7 @@ import {
   CreditCard,
   FileText,
   Filter,
+  Handshake,
   History,
   ImagePlus,
   Inbox,
@@ -72,8 +73,9 @@ import { WarehouseImageGallery, WarehouseImageView } from "../components/warehou
 import { WarehouseDisposition } from "../components/warehouse-disposition";
 import { WarehouseConversationChat } from "../components/warehouse-conversation-chat";
 import { SensitiveDocumentsTab } from "../components/sensitive-documents-tab";
+import { StaffDirectHandoversTab } from "../components/staff-direct-handovers-tab";
 
-type StaffTab = "custody" | "warehouse" | "sensitive_docs" | "dashboard" | "logs";
+type StaffTab = "custody" | "warehouse" | "direct_handovers" | "sensitive_docs" | "dashboard" | "logs";
 type PendingAction = "" | "load" | "create" | "update" | "logs" | "custody" | "custody-action";
 
 const returnTextRules = {
@@ -2426,7 +2428,13 @@ export function StaffPage() {
   const custodyQuery = useRef<{ status: string; handoverPointId?: string; q?: string; page: number }>({ status: "ALL", page: 1 });
   const custodyLoadSequence = useRef(0);
   const warehouseLoadSequence = useRef(0);
-  const [activeTab, setActiveTab] = useState<StaffTab>(searchParams.get("tab") === "warehouse" ? "warehouse" : "custody");
+  const requestedTab = searchParams.get("tab");
+  const initialTab: StaffTab = requestedTab === "warehouse"
+    ? "warehouse"
+    : requestedTab === "direct_handovers"
+    ? "direct_handovers"
+    : "custody";
+  const [activeTab, setActiveTab] = useState<StaffTab>(initialTab);
   const [catalog, setCatalog] = useState<WarehouseCatalog | null>(null);
   const [dashboard, setDashboard] = useState<WarehouseDashboard | null>(null);
   const [custodyData, setCustodyData] = useState<CustodyRequestListResponse | null>(null);
@@ -2528,6 +2536,7 @@ export function StaffPage() {
   const tabItems: Array<{ key: StaffTab; label: string; icon: ReactNode; badge?: number }> = [
     { key: "custody", label: "Hàng đợi Custody", icon: <ShieldCheck size={18} />, badge: custodyData?.counts.PENDING },
     { key: "warehouse", label: "Kho tài sản", icon: <Archive size={18} /> },
+    { key: "direct_handovers", label: "Trả đồ trực tiếp", icon: <Handshake size={18} /> },
     { key: "sensitive_docs", label: "Giấy tờ cá nhân", icon: <CreditCard size={18} /> },
     { key: "dashboard", label: "Tổng quan", icon: <FileText size={18} /> },
     { key: "logs", label: "Lịch sử hệ thống", icon: <History size={18} /> }
@@ -2607,6 +2616,10 @@ export function StaffPage() {
           onNotice={setNotice}
           onError={setError}
         />
+      )}
+
+      {activeTab === "direct_handovers" && (
+        <StaffDirectHandoversTab />
       )}
 
       {activeTab === "sensitive_docs" && (

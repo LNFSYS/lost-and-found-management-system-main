@@ -127,27 +127,31 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     }));
     await page.goto(`/claims/${directLostClaim.id}`);
     const header = page.locator(".claim-chat-header");
+    const inspector = page.locator(".claim-inspector");
     if (await header.getByTitle("Mở thông tin xác minh & an toàn").count() > 0) {
       await header.getByTitle("Mở thông tin xác minh & an toàn").click();
     }
-    await expect(header.getByText("Đã gửi yêu cầu chuyển sang custody", { exact: true })).toHaveCount(1);
-    await expect(header).not.toContainText(reason);
-    await expect(header.getByRole("button", { name: "Điều chỉnh quyết định" })).toHaveCount(0);
-    await expect(header.getByRole("button", { name: "Lịch hẹn", exact: true })).toBeVisible();
+    const reviewScope = viewport.width <= 768 ? inspector : inspector;
+    await expect(reviewScope.getByText("Đã gửi yêu cầu chuyển sang custody", { exact: true })).toHaveCount(1);
+    await expect(reviewScope).not.toContainText(reason);
+    await expect(reviewScope.getByRole("button", { name: "Điều chỉnh quyết định" })).toHaveCount(0);
+    await expect(reviewScope.getByRole("button", { name: "Lịch hẹn", exact: true })).toBeVisible();
     await expect(page.getByText("Cảm ơn bạn, tôi vẫn có thể trao đổi ở đây.", { exact: true })).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-    const review = await page.locator(".claim-chat-review").boundingBox();
     const chat = await page.locator(".claim-chat-scroll").boundingBox();
-    // Wrapped mobile text can add a line; keep the review below 30% of the viewport.
-    expect(review!.height).toBeLessThan(viewport.height * 0.3);
     expect(chat!.height).toBeGreaterThan(220);
-    await expect(header.locator(".review-progress strong")).toHaveCSS("font-size", "13px");
-    await expect(header.locator(".review-outcome > strong")).toHaveCSS("font-size", "13px");
+    await expect(reviewScope.locator(".review-progress strong")).toHaveCSS("font-size", "13px");
+    await expect(reviewScope.locator(".review-outcome > strong")).toHaveCSS("font-size", "13px");
     await page.screenshot({ path: test.info().outputPath(`compact-custody-${viewport.width}.png`) });
+    if (viewport.width <= 768) {
+      await inspector.getByRole("button", { name: "Đóng", exact: true }).click();
+    }
     await page.getByLabel("Tin nhắn riêng").fill("Bản nháp không bị mất khi xem chi tiết");
-
-    const detailsButton = header.getByRole("button", { name: "Chi tiết xác minh", exact: true });
+    if (viewport.width <= 768) {
+      await header.getByTitle(/thông tin xác minh/i).click();
+    }
+    const detailsButton = reviewScope.getByRole("button", { name: "Chi tiết xác minh", exact: true });
     await detailsButton.click();
     const dialog = page.getByRole("dialog", { name: "Chi tiết xác minh", exact: true });
     await expect(dialog).toBeVisible();
@@ -257,9 +261,10 @@ test("chat popup cancels an existing meetup before Finder changes to custody",as
   await page.goto(`/claims/${directLostClaim.id}`);await page.getByRole("button",{name:"Lịch hẹn",exact:true}).click();
   const dialog=page.getByRole("dialog",{name:"Lịch hẹn trả đồ",exact:true});
   await expect(dialog.getByLabel("Thời gian hẹn")).toHaveCount(0);
-  await dialog.getByRole("button",{name:"Xem lịch hẹn Balo bị mất",exact:true}).click();
-  await dialog.getByLabel("Lý do hủy / ghi chú đối soát").fill("Không rảnh cùng giờ, bàn giao cho Staff");
-  await dialog.getByRole("button",{name:"Hủy lịch",exact:true}).click();await expect(dialog.getByText("Đã hủy",{exact:true})).toBeVisible();
+  await dialog.getByRole("button",{name:"Hủy cuộc hẹn",exact:true}).click();
+  const cancelDialog=page.getByRole("dialog",{name:"Hủy cuộc hẹn trả đồ"});
+  await cancelDialog.getByLabel("Lý do hủy / ghi chú lịch hẹn").fill("Không rảnh cùng giờ, bàn giao cho Staff");
+  await cancelDialog.getByRole("button",{name:"Xác nhận hủy cuộc hẹn",exact:true}).click();await expect(dialog.getByText("Đã hủy",{exact:true})).toBeVisible();
   expect(cancelled).toMatchObject({action:"CANCEL",version:2});await page.keyboard.press("Escape");
   await page.getByRole("button",{name:"Điều chỉnh quyết định",exact:true}).click();
   await page.getByRole("button",{name:"Chuyển sang custody",exact:true}).click();
@@ -286,7 +291,6 @@ test("the owner accepts the counterpart proposal inside chat without Finder corr
   await page.route("**/api/appointments/chat-appointment/actions",route=>{action=route.request().postDataJSON();a={...a,status:"ACCEPTED",version:2};return fulfillJson(route,a);});
   await page.goto(`/claims/${directLostClaim.id}`);await expect(page.getByRole("button",{name:"Điều chỉnh quyết định",exact:true})).toHaveCount(0);
   await page.getByRole("button",{name:"Lịch hẹn",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Lịch hẹn trả đồ",exact:true});
-  await dialog.getByRole("button",{name:"Xem lịch hẹn Balo bị mất",exact:true}).click();
   await dialog.getByRole("button",{name:"Chấp nhận lịch",exact:true}).click();
   await expect(dialog.getByText("Đã chấp nhận",{exact:true})).toBeVisible();expect(action).toMatchObject({action:"ACCEPT",version:1});
   await expect(dialog.getByRole("button",{name:"Xác nhận đã nhận đồ",exact:true})).toBeDisabled();await expect(page).toHaveURL(`/claims/${directLostClaim.id}`);
@@ -440,6 +444,35 @@ test("Finder makes an explicit appointment-eligible decision in the private room
     template: { id: "wallet-bag", version: 1, minimumAnswers: 1, customFollowUpAllowed: true, prompts: [] }
   }));
   await page.route(`**/api/claims/${finderClaim.id}/verification`, (route) => fulfillJson(route, answeredVerification));
+  await page.route("**/api/handover-points", (route) => fulfillJson(route, {
+    handoverPoints: [{ id: "hp-1", name: "Quầy DVSV Alpha", address: "Tòa Alpha", isActive: true }]
+  }));
+  await page.route("**/api/appointments*", async (route) => {
+    if (route.request().method() === "POST") {
+      await fulfillJson(route, {
+        id: "appt-new-1",
+        claimId: finderClaim.id,
+        postId: "found-1",
+        title: "Ví da màu nâu",
+        proposerId: finderSession.user.id,
+        finderId: finderSession.user.id,
+        ownerId: "claimant-a",
+        status: "PENDING",
+        proposedAt: new Date(Date.now() + 3600_000).toISOString(),
+        handoverPointId: "hp-1",
+        location: "Quầy DVSV Alpha",
+        version: 1,
+        finderResponse: "PENDING",
+        ownerResponse: "PENDING",
+        noShowUserId: null,
+        custodyAuthorized: false,
+        completedAt: null,
+        events: []
+      }, 201);
+      return;
+    }
+    await fulfillJson(route, { results: [], total: 0 });
+  });
   await page.route(`**/api/claims/${finderClaim.id}/verification/decision`, async (route) => {
     decisionRequest = {
       header: route.request().headers()["idempotency-key"] ?? null,
@@ -455,8 +488,11 @@ test("Finder makes an explicit appointment-eligible decision in the private room
   await expect(page.getByText("Xác minh vật phẩm", { exact: true })).toBeVisible();
   await expect(page.getByText("Có thể đưa ra quyết định", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Đề xuất gặp mặt" }).click();
-  await page.getByLabel("Lý do / nhận xét").fill("Các câu trả lời riêng phù hợp với vật phẩm");
-  await page.getByRole("button", { name: "Xác nhận quyết định" }).click();
+  const future = new Date(Date.now() + 3600_000);
+  const localValue = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, "0")}-${String(future.getDate()).padStart(2, "0")}T${String(future.getHours()).padStart(2, "0")}:${String(future.getMinutes()).padStart(2, "0")}`;
+  await page.getByLabel(/Thời gian hẹn/).fill(localValue);
+  await page.getByLabel(/Lý do \/ nhận xét/).fill("Các câu trả lời riêng phù hợp với vật phẩm");
+  await page.getByRole("button", { name: "Xác nhận & Gửi lịch hẹn" }).click();
 
   await expect(page.getByText("Đủ điều kiện đặt lịch")).toBeVisible();
   expect(decisionRequest).not.toBeNull();

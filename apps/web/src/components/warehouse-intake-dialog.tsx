@@ -1,8 +1,9 @@
 import "./warehouse-confirmation.css";
 import { IncidentDateTimeField } from "./incident-date-time-field";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { CheckCircle2, Eye, ImagePlus, Info, LoaderCircle, ScanLine, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
+import { CheckCircle2, ImagePlus, Info, LoaderCircle, ScanLine, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import { api, ApiError, type ClaimHistoryResponse, type ClaimStatus, type CustodyIntakeContext, type CustodyRequest, type DamageAnalysisResult, type WarehouseCatalog, type WarehouseConversationExtraction, type WarehouseItem } from "../services/api";
+import { buildDamageConditionNote, cleanAutoConditionNotes, DamageInspectionReport } from "./damage-inspection-report";
 import { WarehouseImageGallery, WarehouseImageView } from "./warehouse-images";
 import { WarehouseConversationChat } from "./warehouse-conversation-chat";
 import { useModalFocus } from "../hooks/use-modal-focus";
@@ -40,30 +41,11 @@ const claimStatusLabels: Record<ClaimStatus, string> = {
   CANCELLED: "Đã đóng"
 };
 
-function formatConditionLabel(grade: string): string {
-  const match = grade.match(/^Grade\s+[A-D]\+?\s*\((.*)\)$/i);
-  if (match && match[1]) return match[1].trim();
-  return grade.replace(/^Grade\s+[A-D]\+?\s*-?\s*/i, "").trim() || grade;
-}
-
 function getConditionBadgeStyle(score: number) {
   if (score >= 90) return { bg: "#dcfce7", color: "#166534" };
   if (score >= 75) return { bg: "#dbeafe", color: "#1e40af" };
   if (score >= 50) return { bg: "#fef3c7", color: "#92400e" };
   return { bg: "#fee2e2", color: "#991b1b" };
-}
-
-function cleanAutoConditionNotes(notes: string, autoNote?: string): string {
-  let cleaned = notes;
-  if (autoNote && cleaned.includes(autoNote)) {
-    cleaned = cleaned.replace(autoNote, "");
-  }
-  return cleaned
-    .split("\n")
-    .map(line => line.trim())
-    .filter(line => Boolean(line) && !line.startsWith("[AI Đánh giá:") && !line.startsWith("Tình trạng:"))
-    .join("\n")
-    .trim();
 }
 
 export function WarehouseIntakeDialog({ request, catalog, onClose, onReceived }: {
@@ -202,13 +184,7 @@ export function WarehouseIntakeDialog({ request, catalog, onClose, onReceived }:
       setDamageInspection(result);
       setInspectedPhotoId(photoToAnalyze.id);
       setShowDamagePreview(true);
-      const conditionLabel = formatConditionLabel(result.grade);
-      const defectSummary = Object.entries(result.defectCounts)
-        .map(([name, count]) => `${count} ${name}`)
-        .join(", ");
-      const generatedNote = result.totalDefects > 0
-        ? `Tình trạng: ${conditionLabel}. ${result.statusText} Phát hiện ${result.totalDefects} khuyết tật (${defectSummary}), diện tích ảnh hưởng ~${result.damagePercentage}%.`
-        : `Tình trạng: ${conditionLabel}. ${result.statusText} Bề mặt liền lạc, không phát hiện vết xước/lỗi đáng kể.`;
+      const generatedNote = buildDamageConditionNote(result);
 
       setForm(prev => {
         const prevCleaned = cleanAutoConditionNotes(prev.conditionNotes, lastAutoConditionNote.current);
@@ -390,59 +366,12 @@ export function WarehouseIntakeDialog({ request, catalog, onClose, onReceived }:
             </section>
 
             {damageInspection && (
-              <section className="intake-card intake-damage-report" style={{
-                borderRadius: "10px",
-                border: "1px solid #cbd5e1",
-                background: "#f8fafc"
-              }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <Sparkles size={18} color="#2563eb" />
-                    <strong style={{ fontSize: "0.95rem" }}>Tình trạng nhận diện:</strong>
-                    <span style={{
-                      padding: "3px 10px",
-                      borderRadius: "999px",
-                      fontSize: "0.85rem",
-                      fontWeight: 700,
-                      background: getConditionBadgeStyle(damageInspection.conditionScore).bg,
-                      color: getConditionBadgeStyle(damageInspection.conditionScore).color
-                    }}>
-                      {formatConditionLabel(damageInspection.grade)}
-                    </span>
-                  </div>
-                  {damageInspection.annotatedImage && (
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      style={{ padding: "4px 8px", fontSize: "0.8rem", display: "flex", alignItems: "center", gap: "4px" }}
-                      onClick={() => setShowDamagePreview(prev => !prev)}
-                    >
-                      <Eye size={14} />
-                      {showDamagePreview ? "Ẩn ảnh khoanh vùng" : "Xem ảnh khoanh vùng lỗi"}
-                    </button>
-                  )}
-                </div>
-                <p style={{ margin: "6px 0 2px 0", fontSize: "0.85rem", color: "#334155" }}>
-                  {damageInspection.statusText} · Phát hiện <strong>{damageInspection.totalDefects}</strong> khuyết tật
-                  {damageInspection.totalDefects > 0 && ` (${Object.entries(damageInspection.defectCounts).map(([name, count]) => `${count} ${name}`).join(", ")})`}
-                  {`, diện tích ảnh hưởng ~${damageInspection.damagePercentage}%.`}
-                </p>
-                <p style={{ margin: "2px 0 0 0", fontSize: "0.78rem", color: "#64748b" }}>
-                  * Đã tự động cập nhật vào ô "Tình trạng khi nhận". Bạn có thể kiểm tra và chỉnh sửa lại nếu cần.
-                </p>
-                {showDamagePreview && damageInspection.annotatedImage && (
-                  <div style={{ marginTop: "10px", textAlign: "center", background: "#0f172a", borderRadius: "6px", padding: "8px" }}>
-                    <img
-                      src={damageInspection.annotatedImage}
-                      alt="Ảnh khoanh vùng vết xước"
-                      style={{ maxHeight: "280px", maxWidth: "100%", objectFit: "contain", borderRadius: "4px" }}
-                    />
-                    <p style={{ color: "#94a3b8", fontSize: "0.75rem", margin: "4px 0 0 0" }}>
-                      Mô hình nhận diện vết xước/lỗi và đánh dấu bằng khung viền kèm tên lỗi & độ tin cậy.
-                    </p>
-                  </div>
-                )}
-              </section>
+              <DamageInspectionReport
+                result={damageInspection}
+                updatedFieldLabel="Tình trạng khi nhận"
+                showPreview={showDamagePreview}
+                onTogglePreview={() => setShowDamagePreview(prev => !prev)}
+              />
             )}
 
             {analysis && (

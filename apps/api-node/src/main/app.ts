@@ -21,7 +21,7 @@ export function createApp({ services = defaultServices, checkReadiness = async (
   if (trustProxy) {
     app.set("trust proxy", trustProxy);
   }
-  const { appointmentRoutes, activityRoutes, adminRoutes, handoverRoutes, authRoutes, claimRoutes, notificationRoutes, postRoutes, realtimeRoutes, returnRoutes, reportRoutes, adminConfigRoutes, configRoutes, staffRoutes, radarRoutes, damageInspectionRoutes } = createHttpRoutes(services);
+  const { appointmentRoutes, staffDirectHandoverRoutes, activityRoutes, adminRoutes, handoverRoutes, authRoutes, claimRoutes, notificationRoutes, postRoutes, realtimeRoutes, returnRoutes, reportRoutes, adminConfigRoutes, configRoutes, staffRoutes, radarRoutes, damageInspectionRoutes } = createHttpRoutes(services);
   const allowedOrigins = parseAllowedOrigins(env.frontendUrl);
   app.disable("x-powered-by");
   app.use(helmet());
@@ -52,6 +52,7 @@ export function createApp({ services = defaultServices, checkReadiness = async (
   app.use("/api/claims", claimRoutes);
   app.use("/api/notifications", notificationRoutes);
   app.use("/api/realtime", realtimeRoutes);
+  app.use("/api/staff", staffDirectHandoverRoutes);
   app.use("/api/staff", staffRoutes);
   app.use("/api/radar", radarRoutes);
   app.use("/api/handover-points", handoverRoutes);
