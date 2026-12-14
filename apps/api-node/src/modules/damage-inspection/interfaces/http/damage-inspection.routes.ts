@@ -47,9 +47,9 @@ export function createDamageInspectionRoutes({
     message: { message: "Bạn đã thực hiện quá nhiều lượt phân tích khuyết tật. Vui lòng thử lại sau." }
   });
 
-  router.use(auth.requireAuth, auth.requireAnyRole("STAFF", "ADMIN"));
+  router.use(auth.requireAuth);
 
-  router.get("/status", (req: Request, res: Response, next: NextFunction) => {
+  router.get("/status", auth.requireAnyRole("STAFF", "ADMIN"), (req: Request, res: Response, next: NextFunction) => {
     controller.getStatus(req, res).catch(next);
   });
 

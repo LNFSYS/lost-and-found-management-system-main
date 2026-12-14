@@ -71,6 +71,7 @@ export const env = {
     sslCaPath: process.env.DB_SSL_CA_PATH?.trim()
   },
   jwtAccessSecret: required("JWT_ACCESS_SECRET"),
+  piiEncryptionKey: process.env.PII_ENCRYPTION_KEY?.trim() || required("JWT_ACCESS_SECRET"),
   jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN?.trim() ?? "15m",
   refreshTokenDays: number("REFRESH_TOKEN_DAYS", 30),
   bcryptSaltRounds: number("BCRYPT_SALT_ROUNDS", 12),

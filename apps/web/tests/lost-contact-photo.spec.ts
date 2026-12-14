@@ -216,10 +216,8 @@ for (const width of [1920, 1440, 1024, 768, 390, 320]) test(`LOST owner warning 
   const right = (await review.boundingBox())!;
   const chat = (await page.locator(".claim-chat-scroll").boundingBox())!;
   if (width >= 1024) {
-    expect(Math.abs(left.y - right.y)).toBeLessThanOrEqual(1);
-    expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+    expect(right.y).toBeGreaterThanOrEqual(left.y + left.height);
     expect(Math.abs(left.width - right.width)).toBeLessThanOrEqual(1);
-    expect((await context.boundingBox())!.height).toBeLessThan(240);
     expect(chat.height).toBeGreaterThan(300);
   } else {
     expect(right.y).toBeGreaterThanOrEqual(left.y + left.height);

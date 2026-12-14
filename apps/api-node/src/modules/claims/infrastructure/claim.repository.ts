@@ -794,7 +794,7 @@ export function createClaimRepository(pool: SqlExecutor) {
       return rows[0] ? mapMessage(rows[0]) : null;
     },
 
-    async createMessage(input: { roomId: string; senderId: string; content: string; clientMessageId?: string; mediaUrl?: string }, queryable: Queryable) {
+    async createMessage(input: { roomId: string; senderId: string; content: string; messageType?: "TEXT" | "IMAGE" | "SYSTEM"; clientMessageId?: string; mediaUrl?: string }, queryable: Queryable) {
       const executor = sqlExecutor(queryable);
       const [sequenceRows] = await executor.execute<(RowDataPacket & { sequence: number })[]>(
         "SELECT next_sequence AS sequence FROM chat_rooms WHERE id = ? LIMIT 1 FOR UPDATE",
@@ -819,7 +819,7 @@ export function createClaimRepository(pool: SqlExecutor) {
         `INSERT INTO chat_messages (id, room_id, sequence, sender_id, client_message_id, content, message_type, media_url)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE id = id`,
-        [messageId, input.roomId, Number(sequence), input.senderId, input.clientMessageId ?? null, input.content, input.mediaUrl ? "IMAGE" : "TEXT", input.mediaUrl ?? null]
+        [messageId, input.roomId, Number(sequence), input.senderId, input.clientMessageId ?? null, input.content, input.mediaUrl ? "IMAGE" : (input.messageType ?? "TEXT"), input.mediaUrl ?? null]
       );
       const [rows] = await executor.execute<MessageRow[]>(
         `${messageSelect} WHERE m.id = ? OR (m.room_id = ? AND m.sender_id = ? AND m.client_message_id = ?) LIMIT 1`,

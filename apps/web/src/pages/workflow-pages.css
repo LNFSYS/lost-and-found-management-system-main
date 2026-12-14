@@ -23,9 +23,17 @@
 .appointment-location-choice legend{font-size:14px;margin-bottom:10px}.workflow-proposal .appointment-location-choice label{display:flex;flex-direction:row;align-items:center;gap:8px}
 .workflow-page .appointment-location-choice input[type=radio]{width:16px;height:16px;min-height:0;padding:0;margin:0;accent-color:#0868b4}
 .custody-modal.claim-appointment-dialog{width:min(860px,calc(100vw - 32px));max-height:calc(100dvh - 32px);padding:0;border-radius:8px;overflow:auto;font-size:14px;letter-spacing:0}
-.claim-appointment-dialog__header{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;background:white;padding:16px 20px;border-bottom:1px solid #d8e2ec}
+.claim-appointment-dialog__header{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 12px;background:white;padding:16px 20px;border-bottom:1px solid #d8e2ec}
 .claim-appointment-dialog__header h2{font-size:18px;display:flex;align-items:center;gap:8px;margin:0;line-height:1.4}
-.claim-appointment-dialog__header button{display:grid;place-items:center;flex:0 0 36px;height:36px;padding:0;border:1px solid #bacde0;border-radius:6px;background:white;color:#20354a}
+.claim-appointment-dialog__header-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;margin-left:auto}
+.claim-appointment-dialog__close{display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;padding:0;border:1px solid #bacde0;border-radius:6px;background:white;color:#20354a;cursor:pointer}
+.claim-appointment-dialog__close:hover:not(:disabled){background:#f1f5f9}
+.claim-appointment-accept-btn,.workflow-page .appointment-accept-header-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;min-height:36px;padding:0 12px;border:1px solid #16a34a;border-radius:6px;background:#16a34a;color:#fff;font:inherit;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background-color .15s ease,border-color .15s ease}
+.claim-appointment-accept-btn:hover:not(:disabled),.workflow-page .appointment-accept-header-btn:hover:not(:disabled){background:#15803d;border-color:#15803d}
+.claim-appointment-accept-btn:disabled,.workflow-page .appointment-accept-header-btn:disabled{opacity:.5;cursor:default}
+.claim-appointment-cancel-btn,.workflow-page .appointment-cancel-header-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;min-height:36px;padding:0 12px;border:1px solid #fecaca;border-radius:6px;background:#fff5f5;color:#b91c1c;font:inherit;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background-color .15s ease,border-color .15s ease}
+.claim-appointment-cancel-btn:hover:not(:disabled),.workflow-page .appointment-cancel-header-btn:hover:not(:disabled){background:#fee2e2;border-color:#fca5a5}
+.claim-appointment-cancel-btn:disabled,.workflow-page .appointment-cancel-header-btn:disabled,.claim-appointment-dialog__close:disabled{opacity:.5;cursor:default}
 .appointments-page--embedded{margin:16px 0 0;padding:0 20px 20px;max-width:none}
 .appointments-page--embedded .workflow-heading{justify-content:flex-end;margin-bottom:12px;padding-bottom:12px}
 .appointments-page--embedded .workflow-proposal{margin:0;border:0;padding:8px 0 0}
@@ -402,6 +410,77 @@
   background: #1d4ed8;
 }
 
+/* Direct Peer-to-Peer Handover Minutes Workspace */
+.appointment-minutes-chip{display:inline-flex;align-items:center;gap:6px;margin:10px 0 0;padding:4px 9px;border-radius:999px;background:#eef6fd;color:#0768b6;font-size:12px;font-weight:700}
+.direct-minutes-card{margin:20px 0;padding:20px;border:1px solid #cfe0ee;border-radius:12px;background:#f8fbfe}
+.direct-minutes-card__header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid #d8e2ec;margin-bottom:16px}
+.direct-minutes-card__eyebrow{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:.06em;color:#0768b6}
+.direct-minutes-card__header h2{margin:4px 0 0;font-size:18px;color:#14324a}
+.direct-minutes-card__header-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.direct-minutes-badge{border-radius:999px;font-size:12px}
+.direct-minutes-badge--confirmed{background:#eaf7ef;color:#15803d}
+.direct-minutes-badge--pending_owner{background:#fff4d9;color:#8a5600}
+.direct-minutes-badge--disputed{background:#fff0f0;color:#b02f35}
+.direct-minutes-print-btn{background:#fff!important;border-color:#0768b6!important;color:#0768b6!important;font-weight:700}
+.direct-minutes-steps{list-style:none;margin:0 0 18px;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.direct-minutes-steps--three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.direct-minutes-steps li{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:8px;border:1px solid #dce6ee;background:#fff}
+.direct-minutes-steps li>span{width:26px;height:26px;flex:0 0 26px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;background:#e6eef5;color:#526b7b}
+.direct-minutes-steps li.is-active{border-color:#94c4e8;background:#f1f8fe}
+.direct-minutes-steps li.is-active>span{background:#0768b6;color:#fff}
+.direct-minutes-steps li.is-done{border-color:#a7dfb9;background:#f2fbf5}
+.direct-minutes-steps li.is-done>span{background:#16a34a;color:#fff}
+.direct-minutes-steps li strong{display:block;font-size:13px;color:#14324a}
+.direct-minutes-steps li small{display:block;margin-top:2px;font-size:12px;color:#5e7588}
+.direct-minutes-notice{display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:8px;background:#eaf7ef;color:#15803d;border:1px solid #bbf7d0;font-size:13px;font-weight:600;margin:0 0 14px}
+.direct-minutes-alert{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:8px;background:#fff1f2;color:#9f1239;border:1px solid #fecdd3;font-size:13px;margin-bottom:14px}
+.direct-minutes-alert p{margin:4px 0 0}
+.direct-minutes-hint{font-size:13px;color:#526b7b;margin:8px 0;line-height:1.5}
+.direct-minutes-form{display:flex;flex-direction:column;gap:14px}
+.direct-minutes-form__grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.direct-minutes-form__grid--three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.direct-minutes-form__grid label,.direct-minutes-party-fieldset label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;color:#20354a}
+.direct-minutes-form__grid label.is-full,.direct-minutes-form__grid .is-full{grid-column:1/-1}
+.direct-minutes-scan-box{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:1px solid #d5e2ec;border-radius:8px;background:#fff}
+.direct-minutes-scan-box__header strong{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#0768b6}
+.direct-minutes-scan-box__header small{display:block;margin-top:3px;font-size:12px;color:#5e7588}
+.direct-minutes-scan-input{display:none}
+.workflow-page .direct-minutes-scan-dropzone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px 12px;border:1.5px dashed #94c4e8;border-radius:8px;background:#f4f9fe;color:#14324a;cursor:pointer;text-align:center;font-size:13px;font-weight:600;transition:border-color .16s ease,background .16s ease}
+.workflow-page .direct-minutes-scan-dropzone:hover:not(:disabled),.workflow-page .direct-minutes-scan-dropzone.is-dragover{border-color:#0768b6;background:#eaf4fd}
+.direct-minutes-scan-dropzone small{font-size:12px;font-weight:400;color:#5e7588}
+.direct-minutes-scan-preview{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px;border:1px solid #dbe6f0;border-radius:8px;background:#f8fbfe}
+.direct-minutes-scan-preview>img{width:76px;height:76px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1;flex-shrink:0}
+.direct-minutes-scan-preview__meta{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
+.direct-minutes-scan-preview__meta strong{font-size:13px;color:#14324a;word-break:break-all}
+.direct-minutes-scan-preview__meta>span{font-size:12px;color:#5e7588}
+.workflow-page .direct-minutes-scan-preview .direct-minutes-inline-actions button{min-height:34px;padding:6px 10px;font-size:12px}
+.direct-minutes-scan-status{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:13px;font-weight:600;color:#2563eb}
+.direct-minutes-form__grid label strong,.direct-minutes-party-fieldset label strong{color:#dc2626}
+.direct-minutes-form textarea{border:1px solid #bacde0;border-radius:6px;padding:9px 11px;font:inherit;background:#fff;resize:vertical}
+.direct-minutes-form input[aria-invalid="true"],.direct-minutes-form textarea[aria-invalid="true"]{border-color:#dc2626!important;background:#fffafa}
+.direct-minutes-field-error{display:block;font-size:12px;font-weight:500;line-height:1.4;color:#dc2626;margin-top:2px}
+.direct-minutes-check-block{display:flex;flex-direction:column;gap:4px}
+.direct-minutes-party-fieldset{margin:0;padding:14px;border:1px solid #d5e2ec;border-radius:8px;background:#fff}
+.direct-minutes-party-fieldset legend{padding:0 6px;font-size:13px;font-weight:700;color:#0768b6}
+.direct-minutes-privacy-note{display:block;margin-top:8px;font-size:12px;color:#5e7588}
+.direct-minutes-inline-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.direct-minutes-save-btn{background:#0768b6!important;border-color:#0768b6!important;color:#fff!important;font-weight:700}
+.direct-minutes-primary-btn{background:#16a34a!important;border-color:#15803d!important;color:#fff!important;font-weight:700}
+.direct-minutes-sign-box{background:#f2fbf5;border:1px solid #a7dfb9;border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.direct-minutes-sign-box h3{margin:0;font-size:14px;color:#14532d}
+.direct-minutes-waiting-box,.direct-minutes-review-box,.direct-minutes-completed{background:#fff;border:1px solid #d5e2ec;border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.direct-minutes-review-box h3{margin:0;font-size:15px;color:#14324a}
+.direct-minutes-review-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin:0}
+.direct-minutes-review-grid>div.is-full{grid-column:1/-1}
+.direct-minutes-review-grid dt{font-size:12px;color:#657b90}
+.direct-minutes-review-grid dd{margin:3px 0 0;font-size:13px;color:#14324a;white-space:pre-wrap;overflow-wrap:anywhere}
+.direct-minutes-completed__banner{display:flex;align-items:flex-start;gap:10px;padding:12px;border-radius:8px;background:#eaf7ef;color:#15803d}
+.direct-minutes-completed__banner p{margin:4px 0 0;font-size:13px;color:#166534}
+.direct-minutes-dispute-box{margin-top:8px;padding-top:14px;border-top:1px dashed #cbd5e1;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+@media(max-width:720px){
+  .direct-minutes-steps,.direct-minutes-form__grid,.direct-minutes-form__grid--three,.direct-minutes-review-grid{grid-template-columns:minmax(0,1fr)}
+}
+
 .sensitive-doc-dialog .secondary-button {
   background: #f8fafc;
   color: #334155;
@@ -421,5 +500,126 @@
 .sensitive-doc-dialog .secondary-button:hover {
   background: #f1f5f9;
   color: #0f172a;
+}
+
+.custody-modal-overlay--nested {
+  z-index: 1200;
+}
+
+.custody-modal.appointment-cancel-dialog {
+  width: min(480px, calc(100vw - 32px));
+  padding: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  letter-spacing: 0;
+}
+
+.appointment-cancel-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #fff;
+}
+
+.appointment-cancel-dialog__header h3 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  color: #b91c1c;
+}
+
+.appointment-cancel-dialog__close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  color: #334155;
+  cursor: pointer;
+}
+
+.appointment-cancel-dialog__close:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.appointment-cancel-dialog__form {
+  padding: 18px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.appointment-cancel-dialog__hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.appointment-cancel-dialog__form .workflow-error {
+  margin: 0;
+}
+
+.appointment-cancel-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.appointment-cancel-dialog__dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 16px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  color: #334155;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.appointment-cancel-dialog__dismiss:hover:not(:disabled) {
+  background: #f8fafc;
+}
+
+.appointment-cancel-dialog__confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border: 1px solid #b91c1c;
+  border-radius: 6px;
+  background: #dc2626;
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.appointment-cancel-dialog__confirm:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.appointment-cancel-dialog__dismiss:disabled,
+.appointment-cancel-dialog__confirm:disabled,
+.appointment-cancel-dialog__close:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
