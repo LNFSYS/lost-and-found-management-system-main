@@ -571,8 +571,10 @@ export default function PostDetailScreen() {
                 <Text style={styles.factLabel}>
                   {isLost ? "Thời gian mất" : "Thời gian nhặt"}
                 </Text>
-                <Text style={styles.factValue} numberOfLines={2}>
-                  {formatDateTime(post.lostFoundAt)}
+                <Text style={styles.factValue} numberOfLines={3}>
+                  {post.lostFoundEndAt
+                    ? `${formatDateTime(post.lostFoundAt)}\n→ ${formatDateTime(post.lostFoundEndAt)}`
+                    : formatDateTime(post.lostFoundAt)}
                 </Text>
               </View>
             </View>
@@ -623,6 +625,55 @@ export default function PostDetailScreen() {
               </View>
             </View>
           </View>
+
+          {/* Transit Route Card (for LOST posts with multi-stop route) */}
+          {post.transitLocations && post.transitLocations.length > 0 ? (
+            <Card style={styles.routeCard}>
+              <View style={styles.sectionHeader}>
+                <MaterialCommunityIcons
+                  name="routes"
+                  size={18}
+                  color={colors.primary}
+                />
+                <Text style={styles.routeCardTitle}>
+                  Lộ trình nghi ngờ ({post.transitLocations.length} chặng)
+                </Text>
+              </View>
+              <View style={styles.routeStopsList}>
+                {[...post.transitLocations]
+                  .sort((a, b) => a.sortOrder - b.sortOrder)
+                  .map((stop, idx) => {
+                    const place = [
+                      stop.building?.name,
+                      stop.roomText ? `Phòng ${stop.roomText}` : null,
+                      stop.area?.name,
+                      stop.customLocation,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <View key={stop.id || idx} style={styles.routeStopRow}>
+                        <View style={styles.routeStopBadge}>
+                          <Text style={styles.routeStopBadgeText}>
+                            Chặng {idx + 1}
+                          </Text>
+                        </View>
+                        <View style={styles.routeStopInfo}>
+                          <Text style={styles.routeStopPlace}>
+                            {place || "Địa điểm chưa xác định"}
+                          </Text>
+                          {stop.timeEstimateText ? (
+                            <Text style={styles.routeStopTime}>
+                              Khung giờ: {stop.timeEstimateText}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
+                    );
+                  })}
+              </View>
+            </Card>
+          ) : null}
 
           {/* Description Section */}
           <Card style={styles.sectionCard}>
@@ -1807,5 +1858,50 @@ const styles = StyleSheet.create({
   fullscreenImage: {
     width: "100%",
     height: "80%",
+  },
+  routeCard: {
+    backgroundColor: "#EFF6FF",
+    borderColor: "#BFDBFE",
+    marginBottom: spacing.md,
+    gap: spacing.sm,
+  },
+  routeCardTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1E40AF",
+  },
+  routeStopsList: {
+    gap: spacing.sm,
+  },
+  routeStopRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: spacing.sm,
+  },
+  routeStopBadge: {
+    backgroundColor: "#DBEAFE",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radii.pill,
+    marginTop: 2,
+  },
+  routeStopBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#1D4ED8",
+  },
+  routeStopInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  routeStopPlace: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.ink,
+    lineHeight: 18,
+  },
+  routeStopTime: {
+    fontSize: 12,
+    color: colors.muted,
   },
 });

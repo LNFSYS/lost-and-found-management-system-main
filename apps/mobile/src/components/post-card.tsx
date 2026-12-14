@@ -21,6 +21,22 @@ export interface PostCardProps {
 }
 
 export function formatPostLocation(post: PostSummary): string {
+  if (post.transitLocations && post.transitLocations.length > 0) {
+    const sorted = [...post.transitLocations].sort((a, b) => a.sortOrder - b.sortOrder);
+    const first = [
+      sorted[0].building?.name,
+      sorted[0].roomText,
+      sorted[0].area?.name,
+      sorted[0].customLocation,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    if (sorted.length > 1) {
+      return first ? `Lộ trình ${sorted.length} chặng (${first}...)` : `Lộ trình ${sorted.length} chặng`;
+    }
+    if (first) return first;
+  }
+
   const parts = [
     post.location?.building?.name,
     post.location?.roomText,
@@ -158,7 +174,9 @@ export function PostCard({ post, onPress, style }: PostCardProps) {
               style={styles.factIcon}
             />
             <Text style={styles.factText} numberOfLines={1}>
-              {formatIncidentTime(post.lostFoundAt || post.createdAt)}
+              {post.lostFoundEndAt
+                ? `${formatIncidentTime(post.lostFoundAt)} - ${formatIncidentTime(post.lostFoundEndAt)}`
+                : formatIncidentTime(post.lostFoundAt || post.createdAt)}
             </Text>
           </View>
         </View>

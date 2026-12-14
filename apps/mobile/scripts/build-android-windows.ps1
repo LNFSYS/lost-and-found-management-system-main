@@ -21,24 +21,41 @@ try {
     throw "Android Gradle wrapper was not generated at $gradleWrapper."
   }
 
+  $localProperties = Join-Path $androidDirectory "local.properties"
+  if (-not $env:ANDROID_HOME -and -not $env:ANDROID_SDK_ROOT -and -not (Test-Path -LiteralPath $localProperties)) {
+    $defaultSdkPath = Join-Path $env:LOCALAPPDATA "Android\Sdk"
+    if (Test-Path -LiteralPath $defaultSdkPath) {
+      $env:ANDROID_HOME = $defaultSdkPath
+    }
+  }
+
   $initScriptPath = Join-Path ([IO.Path]::GetTempPath()) ("lnfs-android-{0}.gradle" -f [guid]::NewGuid().ToString("N"))
   $initScript = @'
-gradle.projectsEvaluated {
-    def appProject = gradle.rootProject.findProject(':app')
-    def androidExtension = appProject?.extensions?.findByName('android')
-    def cmakeOptions = androidExtension?.externalNativeBuild?.cmake
-
-    if (appProject == null || cmakeOptions == null) {
-        throw new GradleException('Could not find the Android app CMake configuration.')
+gradle.beforeProject { proj ->
+    if (proj.gradle.parent != null) {
+        return
     }
 
-    def projectHash = Integer.toHexString(appProject.projectDir.absolutePath.toLowerCase().hashCode())
-    cmakeOptions.buildStagingDirectory = new File(new File(System.getProperty('java.io.tmpdir'), 'lnfs-cmake'), projectHash)
+    def configureAndroid = {
+        def androidComponents = proj.extensions.findByName('androidComponents')
+        if (androidComponents != null) {
+            androidComponents.finalizeDsl { ext ->
+                def cmakeOptions = ext?.externalNativeBuild?.cmake
+                if (cmakeOptions != null) {
+                    def projectHash = Integer.toHexString(proj.projectDir.absolutePath.toLowerCase().hashCode())
+                    cmakeOptions.buildStagingDirectory = new File(new File(System.getProperty('java.io.tmpdir'), 'c'), projectHash)
+                }
 
-    def cmakeArguments = androidExtension.defaultConfig.externalNativeBuild.cmake.arguments
-    if (!cmakeArguments.contains('-DCMAKE_OBJECT_PATH_MAX=245')) {
-        cmakeArguments.add('-DCMAKE_OBJECT_PATH_MAX=245')
+                def cmakeArguments = ext?.defaultConfig?.externalNativeBuild?.cmake?.arguments
+                if (cmakeArguments != null && !cmakeArguments.contains('-DCMAKE_OBJECT_PATH_MAX=250')) {
+                    cmakeArguments.add('-DCMAKE_OBJECT_PATH_MAX=250')
+                }
+            }
+        }
     }
+
+    proj.pluginManager.withPlugin('com.android.application', configureAndroid)
+    proj.pluginManager.withPlugin('com.android.library', configureAndroid)
 }
 '@
 
@@ -51,9 +68,14 @@ gradle.projectsEvaluated {
       $gradleArguments += "-PreactNativeArchitectures=x86_64"
     }
 
-    & $gradleWrapper @gradleArguments
-    if ($LASTEXITCODE -ne 0) {
-      throw "Android build failed with exit code $LASTEXITCODE."
+    Push-Location $androidDirectory
+    try {
+      & $gradleWrapper @gradleArguments
+      if ($LASTEXITCODE -ne 0) {
+        throw "Android build failed with exit code $LASTEXITCODE."
+      }
+    } finally {
+      Pop-Location
     }
   } finally {
     Remove-Item -LiteralPath $initScriptPath -Force -ErrorAction SilentlyContinue

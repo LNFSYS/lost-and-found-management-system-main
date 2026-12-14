@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -11,11 +11,13 @@ import {
 import { Image } from "expo-image";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import * as ImagePicker from "expo-image-picker";
+import { isAxiosError } from "axios";
 import { colors, radii, spacing } from "@/constants/theme";
 import { SecureImage } from "@/components/secure-image";
 import {
   getApiErrorMessage,
   postService,
+  type ImageAnalysisProvider,
   type ImageAnalysisResult,
   type MobileImageFile,
 } from "@/services/api";
@@ -30,7 +32,7 @@ export interface ApplyAiDraftPayload {
   suggestedCategoryId?: string | null;
   visualAttributes: string[];
   visibleText: string[];
-  confidence: number;
+  confidence: number | null;
 }
 
 export interface PostFormMediaPickerProps {
@@ -51,6 +53,25 @@ const AI_ANALYSIS_STEPS = [
   "Đang tổng hợp thông tin và hoàn tất gợi ý bài đăng...",
 ];
 
+const AI_PROVIDERS: {
+  id: ImageAnalysisProvider;
+  label: string;
+  loadingLabel: string;
+  recommended?: boolean;
+}[] = [
+  {
+    id: "gemini",
+    label: "Phân tích bằng Gemini",
+    loadingLabel: "Gemini đang phân tích...",
+  },
+  {
+    id: "deepseek",
+    label: "Phân tích bằng DeepSeek (Recommended)",
+    loadingLabel: "DeepSeek đang phân tích...",
+    recommended: true,
+  },
+];
+
 export function PostFormMediaPicker({
   images,
   onChangeImages,
@@ -63,16 +84,27 @@ export function PostFormMediaPicker({
 }: PostFormMediaPickerProps) {
   const [sourceModalVisible, setSourceModalVisible] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [activeProvider, setActiveProvider] = useState<ImageAnalysisProvider>("deepseek");
   const [analysisStepIndex, setAnalysisStepIndex] = useState(0);
   const [aiResult, setAiResult] = useState<ImageAnalysisResult | null>(initialAiResult);
   const [prevInitialAiResult, setPrevInitialAiResult] = useState(initialAiResult);
   const [aiError, setAiError] = useState<string | null>(null);
   const [draftApplied, setDraftApplied] = useState(false);
+  const analysisRequestRef = useRef(0);
+  const analysisControllerRef = useRef<AbortController | null>(null);
 
   if (initialAiResult !== prevInitialAiResult) {
     setPrevInitialAiResult(initialAiResult);
     setAiResult(initialAiResult);
   }
+
+  useEffect(() => {
+    return () => {
+      analysisRequestRef.current += 1;
+      analysisControllerRef.current?.abort();
+      analysisControllerRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isAnalyzing) return;
@@ -130,6 +162,9 @@ export function PostFormMediaPicker({
           type: asset.mimeType || "image/jpeg",
           size: asset.fileSize,
         };
+        setAiResult(null);
+        setAiError(null);
+        setDraftApplied(false);
         onChangeImages([...images, newFile]);
       }
     } catch (error) {
@@ -181,6 +216,9 @@ export function PostFormMediaPicker({
             type: asset.mimeType || "image/jpeg",
             size: asset.fileSize,
           }));
+          setAiResult(null);
+          setAiError(null);
+          setDraftApplied(false);
           onChangeImages([...images, ...newFiles]);
         };
 
@@ -210,47 +248,104 @@ export function PostFormMediaPicker({
     (indexToRemove: number) => {
       if (disabled || isAnalyzing) return;
       const updated = images.filter((_, idx) => idx !== indexToRemove);
+      setAiResult(null);
+      setAiError(null);
+      setDraftApplied(false);
       onChangeImages(updated);
     },
     [disabled, isAnalyzing, images, onChangeImages]
   );
 
-  const handleAnalyzeImages = useCallback(async () => {
-    if (disabled || isAnalyzing) return;
-    if (images.length === 0) {
-      Alert.alert(
-        "Chưa có ảnh để phân tích",
-        "Vui lòng chụp hoặc tải lên ít nhất 1 hình ảnh trước khi dùng tính năng phân tích AI."
-      );
-      return;
-    }
+  const handleAnalyzeImages = useCallback(
+    (provider: ImageAnalysisProvider) => {
+      if (disabled || isAnalyzing || analysisControllerRef.current) return;
 
-    const knownTotalSize = images.reduce((total, image) => total + (image.size ?? 0), 0);
-    if (knownTotalSize > MAX_ANALYSIS_TOTAL_BYTES) {
-      Alert.alert(
-        "Tổng dung lượng ảnh quá lớn",
-        "Tổng dung lượng ảnh phân tích không được vượt quá 14 MB. Hãy chọn ít ảnh hơn hoặc ảnh có dung lượng nhỏ hơn."
-      );
-      return;
-    }
+      const execute = async (targetProvider: ImageAnalysisProvider) => {
+        if (disabled || analysisControllerRef.current) return;
+        if (images.length === 0) {
+          Alert.alert(
+            "Chưa có ảnh để phân tích",
+            "Vui lòng chụp hoặc tải lên ít nhất 1 hình ảnh trước khi dùng tính năng phân tích AI."
+          );
+          return;
+        }
 
-    setAiError(null);
-    setAnalysisStepIndex(0);
-    setIsAnalyzing(true);
-    setDraftApplied(false);
+        const knownTotalSize = images.reduce((total, image) => total + (image.size ?? 0), 0);
+        if (knownTotalSize > MAX_ANALYSIS_TOTAL_BYTES) {
+          Alert.alert(
+            "Tổng dung lượng ảnh quá lớn",
+            "Tổng dung lượng ảnh phân tích không được vượt quá 14 MB. Hãy chọn ít ảnh hơn hoặc ảnh có dung lượng nhỏ hơn."
+          );
+          return;
+        }
 
-    try {
-      const result = await postService.analyzePostImage(postType, images);
-      setAiResult(result);
-      onAnalysisSuccess?.(result);
-    } catch (error) {
-      const msg = getApiErrorMessage(error);
-      setAiError(msg);
-      Alert.alert("Phân tích ảnh thất bại", msg);
-    } finally {
-      setIsAnalyzing(false);
-    }
-  }, [disabled, isAnalyzing, images, postType, onAnalysisSuccess]);
+        const controller = new AbortController();
+        analysisControllerRef.current = controller;
+        const requestId = ++analysisRequestRef.current;
+
+        setAiError(null);
+        setAiResult(null);
+        setAnalysisStepIndex(0);
+        setActiveProvider(targetProvider);
+        setIsAnalyzing(true);
+        setDraftApplied(false);
+
+        try {
+          const result = await postService.analyzePostImage(
+            postType,
+            images,
+            targetProvider,
+            controller.signal
+          );
+          if (requestId !== analysisRequestRef.current) return;
+          setAiResult(result);
+          onAnalysisSuccess?.(result);
+        } catch (error) {
+          if (requestId !== analysisRequestRef.current) return;
+          const msg = getApiErrorMessage(error);
+          setAiError(msg);
+
+          const apiCode = isAxiosError(error)
+            ? (error.response?.data as { code?: unknown } | undefined)?.code
+            : undefined;
+          const isGeminiQuotaError =
+            targetProvider === "gemini" &&
+            isAxiosError(error) &&
+            (error.response?.status === 429 || apiCode === "GEMINI_QUOTA_EXCEEDED");
+
+          if (isGeminiQuotaError) {
+            Alert.alert(
+              "Gemini đã hết lượt hoặc đang quá tải",
+              "Gemini hiện đã hết lượt sử dụng hoặc đang quá tải. Hãy sử dụng DeepSeek (Recommended) để phân tích ảnh.",
+              [
+                { text: "Đóng", style: "cancel" },
+                {
+                  text: "Dùng DeepSeek (Recommended)",
+                  onPress: () => {
+                    if (analysisControllerRef.current === controller) {
+                      analysisControllerRef.current = null;
+                    }
+                    setIsAnalyzing(false);
+                    void execute("deepseek");
+                  },
+                },
+              ]
+            );
+          } else {
+            Alert.alert("Phân tích ảnh thất bại", msg);
+          }
+        } finally {
+          if (requestId === analysisRequestRef.current) {
+            analysisControllerRef.current = null;
+            setIsAnalyzing(false);
+          }
+        }
+      };
+
+      void execute(provider);
+    },
+    [disabled, isAnalyzing, images, postType, onAnalysisSuccess]
+  );
 
   const handleApplyAiDraft = useCallback(() => {
     if (!aiResult) return;
@@ -260,7 +355,7 @@ export function PostFormMediaPicker({
       suggestedCategoryId: aiResult.suggestedCategory?.id ?? null,
       visualAttributes: aiResult.visualAttributes || [],
       visibleText: aiResult.visibleText || [],
-      confidence: aiResult.confidence ?? 0.85,
+      confidence: aiResult.confidence ?? null,
     });
     setDraftApplied(true);
   }, [aiResult, onApplyAiDraft]);
@@ -365,6 +460,69 @@ export function PostFormMediaPicker({
         )}
       </View>
 
+      {/* AI Model Selector Buttons (Gemini & DeepSeek) */}
+      <View style={styles.aiActionSection}>
+        <View style={styles.providerButtonsCol}>
+          {AI_PROVIDERS.map((provider) => {
+            const isButtonDisabled = disabled || isAnalyzing || images.length === 0;
+            const isRunningThis = isAnalyzing && activeProvider === provider.id;
+            return (
+              <Pressable
+                key={provider.id}
+                accessibilityRole="button"
+                accessibilityLabel={provider.label}
+                disabled={isButtonDisabled}
+                onPress={() => void handleAnalyzeImages(provider.id)}
+                style={({ pressed }) => [
+                  styles.aiTriggerButton,
+                  provider.recommended && styles.aiTriggerButtonRecommended,
+                  isButtonDisabled && styles.aiTriggerButtonDisabled,
+                  isRunningThis && styles.aiTriggerButtonAnalyzing,
+                  pressed && !isButtonDisabled && styles.aiTriggerButtonPressed,
+                ]}
+              >
+                <View style={styles.aiButtonLeft}>
+                  <View
+                    style={[
+                      styles.aiIconBadge,
+                      isButtonDisabled && styles.aiIconBadgeDisabled,
+                    ]}
+                  >
+                    {isRunningThis ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <MaterialCommunityIcons
+                        name="creation"
+                        size={18}
+                        color={isButtonDisabled ? colors.muted : "#FFFFFF"}
+                      />
+                    )}
+                  </View>
+                  <View style={styles.aiButtonTextCol}>
+                    <Text
+                      style={[
+                        styles.aiButtonTitle,
+                        isButtonDisabled && styles.aiButtonTitleDisabled,
+                      ]}
+                    >
+                      {isRunningThis ? provider.loadingLabel : provider.label}
+                    </Text>
+                  </View>
+                </View>
+                <MaterialCommunityIcons
+                  name="chevron-right"
+                  size={20}
+                  color={isButtonDisabled ? colors.muted : "#FFFFFF"}
+                />
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={styles.aiProviderHint}>
+          Chọn Gemini hoặc DeepSeek (Recommended) để gợi ý tên, mô tả và danh mục từ ảnh. Bạn có thể thử lần lượt các model trên cùng bộ ảnh.
+        </Text>
+      </View>
+
       {/* Helper text under grid */}
       <Text style={styles.instructionNote}>
         Mẹo: Chọn góc chụp sáng rõ, bao quát toàn bộ đồ vật và các chi tiết đặc biệt (logo, tem, số hiệu, vết xước) để AI nhận dạng chính xác nhất.
@@ -416,13 +574,17 @@ export function PostFormMediaPicker({
               </View>
             </View>
 
-            {typeof aiResult.confidence === "number" && (
+            {typeof aiResult.confidence === "number" ? (
               <View style={styles.confidenceBadge}>
                 <MaterialCommunityIcons name="check-decagram" size={13} color={colors.success} />
                 <Text style={styles.confidenceText}>
                   {Math.round(aiResult.confidence * 100)}% tin cậy
                 </Text>
               </View>
+            ) : (
+              <Text style={styles.confidenceUnavailableText}>
+                Chưa có điểm tin cậy
+              </Text>
             )}
           </View>
 
@@ -540,7 +702,7 @@ export function PostFormMediaPicker({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Phân tích lại"
-                onPress={handleAnalyzeImages}
+                onPress={() => void handleAnalyzeImages(activeProvider)}
                 disabled={isAnalyzing}
                 style={({ pressed }) => [
                   styles.reAnalyzeBtn,
@@ -792,21 +954,30 @@ const styles = StyleSheet.create({
 
   /* AI Trigger Button */
   aiActionSection: {
+    marginTop: spacing.xs,
     marginBottom: spacing.md,
+    gap: spacing.xs,
+  },
+  providerButtonsCol: {
+    gap: spacing.sm,
   },
   aiTriggerButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     backgroundColor: "#0F70C9",
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm + 2,
+    paddingHorizontal: spacing.md,
     borderRadius: radii.card,
     shadowColor: "#0B63B6",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 3,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  aiTriggerButtonRecommended: {
+    backgroundColor: "#6D28D9",
+    shadowColor: "#6D28D9",
   },
   aiTriggerButtonDisabled: {
     backgroundColor: colors.surfaceMuted,
@@ -824,35 +995,36 @@ const styles = StyleSheet.create({
   aiButtonLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.md,
+    gap: spacing.sm,
     flex: 1,
   },
   aiIconBadge: {
-    width: 38,
-    height: 38,
+    width: 34,
+    height: 34,
     borderRadius: radii.pill,
     backgroundColor: "rgba(255, 255, 255, 0.2)",
     alignItems: "center",
     justifyContent: "center",
   },
+  aiIconBadgeDisabled: {
+    backgroundColor: colors.border,
+  },
   aiButtonTextCol: {
     flex: 1,
   },
   aiButtonTitle: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "800",
     color: "#FFFFFF",
   },
   aiButtonTitleDisabled: {
     color: colors.muted,
   },
-  aiButtonSubtitle: {
+  aiProviderHint: {
     fontSize: 12,
-    color: "rgba(255, 255, 255, 0.85)",
+    color: colors.ink,
+    lineHeight: 17,
     marginTop: 2,
-  },
-  aiButtonSubtitleDisabled: {
-    color: colors.muted,
   },
 
   /* Analyzing State Card */
@@ -964,6 +1136,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
     color: colors.success,
+  },
+  confidenceUnavailableText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: colors.muted,
   },
 
   resultFieldRow: {

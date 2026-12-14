@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import DateTimePicker, { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import * as ImagePicker from "expo-image-picker";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
@@ -178,6 +178,16 @@ export default function ClaimDetailScreen() {
     }
     latestMessageId.current = newestId;
   }, [messages]);
+
+  useEffect(() => {
+    if (panel !== "chat") return;
+    const sub = Keyboard.addListener("keyboardDidShow", () => {
+      if (nearBottom.current) {
+        requestAnimationFrame(() => messagesScroll.current?.scrollToEnd({ animated: false }));
+      }
+    });
+    return () => sub.remove();
+  }, [panel]);
 
   const role = verification?.participantRole ?? (claim?.finderId === user?.id ? "FINDER" : "CLAIMANT");
   const activeQuestion = useMemo(() => verification?.questions.find((question) => question.status === "APPROVED" && !question.answer) ?? null, [verification]);
@@ -408,7 +418,7 @@ export default function ClaimDetailScreen() {
       {error ? <View style={styles.inlineError}><ErrorBanner message={error} onRetry={() => void load(true)} /></View> : null}
       {notice ? <View style={styles.inlineNotice}><MaterialCommunityIcons name="check-circle-outline" size={17} color={colors.success} /><Text style={styles.noticeText}>{notice}</Text></View> : null}
 
-      {panel === "chat" ? <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 0}>
+      {panel === "chat" ? <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={0}>
         <View style={styles.itemStrip}>
           <View style={styles.itemGlyph}><MaterialCommunityIcons name="package-variant-closed" size={20} color={colors.primary} /></View>
           <View style={styles.itemStripCopy}><Text style={styles.itemStripTitle} numberOfLines={1}>{item?.title ?? claim.posts.found.title}</Text><Text style={styles.itemStripLocation} numberOfLines={1}>{item?.locationLabel ?? "Vị trí vật phẩm được giữ riêng tư"}</Text></View>

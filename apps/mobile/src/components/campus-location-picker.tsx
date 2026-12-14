@@ -40,16 +40,44 @@ export interface CampusLocationPickerProps {
   contactInfo: string;
   onChangeContactInfo: (text: string) => void;
   disabled?: boolean;
+  hideLocationFields?: boolean;
+  hideHeader?: boolean;
   errors?: CampusLocationPickerErrors;
 }
 
-interface SelectOption {
+export function getSubLocationLabels(areaName?: string | null): {
+  label: string;
+  placeholder: string;
+} {
+  if (!areaName) {
+    return { label: "Tòa nhà / Địa điểm", placeholder: "Chờ chọn khu" };
+  }
+  const name = areaName.trim().toLowerCase();
+  if (name.includes("tòa") || name.includes("toa")) {
+    return { label: "Tòa nhà", placeholder: "Chọn tòa..." };
+  }
+  if (name.includes("cổng") || name.includes("cong")) {
+    return { label: "Cổng", placeholder: "Chọn cổng..." };
+  }
+  if (name.includes("xe")) {
+    return { label: "Khu nhà xe", placeholder: "Chọn nhà xe..." };
+  }
+  if (name.includes("ký túc") || name.includes("ktx") || name.includes("dom")) {
+    return { label: "Khối nhà KTX", placeholder: "Chọn khối KTX..." };
+  }
+  if (name.includes("thể thao") || name.includes("sân")) {
+    return { label: "Sân thể thao", placeholder: "Chọn sân..." };
+  }
+  return { label: `Chi tiết ${areaName}`, placeholder: `Chọn ${areaName.toLowerCase()}` };
+}
+
+export interface SelectOption {
   id: string;
   title: string;
   subtitle?: string;
 }
 
-interface SimplePickerSheetProps {
+export interface SimplePickerSheetProps {
   visible: boolean;
   title: string;
   subtitle?: string;
@@ -62,7 +90,7 @@ interface SimplePickerSheetProps {
   emptyLabel?: string;
 }
 
-function SimplePickerSheet({
+export function SimplePickerSheet({
   visible,
   title,
   subtitle,
@@ -240,6 +268,8 @@ export function CampusLocationPicker({
   contactInfo,
   onChangeContactInfo,
   disabled = false,
+  hideLocationFields = false,
+  hideHeader = false,
   errors,
 }: CampusLocationPickerProps) {
   const [areaModalVisible, setAreaModalVisible] = useState(false);
@@ -272,6 +302,7 @@ export function CampusLocationPicker({
 
   const selectedArea = areas.find((a) => a.id === selectedAreaId);
   const selectedBuilding = buildings.find((b) => b.id === selectedBuildingId);
+  const subLocation = getSubLocationLabels(selectedArea?.name);
 
   const handleSelectArea = (areaId: string | null) => {
     onSelectAreaId(areaId);
@@ -287,180 +318,186 @@ export function CampusLocationPicker({
   return (
     <View style={styles.container}>
       {/* Section Title */}
-      <View style={styles.sectionHeader}>
-        <View style={styles.titleRow}>
-          <MaterialCommunityIcons
-            name="map-marker-radius-outline"
-            size={22}
-            color={colors.primary}
-          />
-          <Text style={styles.sectionTitle}>Địa điểm & Liên hệ</Text>
-        </View>
-        <Text style={styles.sectionSubtitle}>
-          Cung cấp vị trí càng cụ thể giúp người khác hoặc bảo vệ hỗ trợ dễ dàng
-        </Text>
-      </View>
-
-      {/* Row: Area Picker & Building Picker */}
-      <View style={styles.pickerRow}>
-        {/* Area Field */}
-        <View style={styles.pickerFieldHalf}>
-          <Text style={styles.fieldLabel}>Khu vực trong trường</Text>
-          <Pressable
-            disabled={disabled}
-            onPress={() => setAreaModalVisible(true)}
-            style={({ pressed }) => [
-              styles.selectorTrigger,
-              Boolean(errors?.areaId) && styles.fieldErrorBorder,
-              disabled && styles.disabledTrigger,
-              pressed && !disabled && styles.pressedTrigger,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={
-              selectedArea ? `Khu vực: ${selectedArea.name}` : "Chọn khu vực"
-            }
-          >
-            <View style={styles.selectorTriggerContent}>
-              <MaterialCommunityIcons
-                name="map-marker-outline"
-                size={18}
-                color={selectedArea ? colors.primary : colors.muted}
-              />
-              <Text
-                style={[
-                  styles.selectorTriggerText,
-                  !selectedArea && styles.selectorPlaceholder,
-                ]}
-                numberOfLines={1}
-              >
-                {selectedArea ? selectedArea.name : "Chọn khu vực..."}
-              </Text>
-            </View>
+      {!hideHeader ? (
+        <View style={styles.sectionHeader}>
+          <View style={styles.titleRow}>
             <MaterialCommunityIcons
-              name="chevron-down"
-              size={18}
-              color={colors.muted}
+              name="map-marker-radius-outline"
+              size={22}
+              color={colors.primary}
             />
-          </Pressable>
-          {errors?.areaId ? (
-            <Text style={styles.errorText}>{errors.areaId}</Text>
-          ) : null}
+            <Text style={styles.sectionTitle}>Địa điểm & Liên hệ</Text>
+          </View>
+          <Text style={styles.sectionSubtitle}>
+            Cung cấp vị trí càng cụ thể giúp người khác hoặc bảo vệ hỗ trợ dễ dàng
+          </Text>
         </View>
+      ) : null}
 
-        {/* Building Field */}
-        <View style={styles.pickerFieldHalf}>
-          <Text style={styles.fieldLabel}>Tòa nhà</Text>
-          <Pressable
-            disabled={disabled || !selectedAreaId}
-            onPress={() => setBuildingModalVisible(true)}
-            style={({ pressed }) => [
-              styles.selectorTrigger,
-              Boolean(errors?.buildingId) && styles.fieldErrorBorder,
-              (!selectedAreaId || disabled) && styles.disabledTrigger,
-              pressed && !disabled && Boolean(selectedAreaId) && styles.pressedTrigger,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={
-              selectedBuilding ? `Tòa nhà: ${selectedBuilding.name}` : "Chọn tòa nhà"
-            }
-          >
-            <View style={styles.selectorTriggerContent}>
-              <MaterialCommunityIcons
-                name="office-building-outline"
-                size={18}
-                color={selectedBuilding ? colors.primary : colors.muted}
-              />
-              <Text
-                style={[
-                  styles.selectorTriggerText,
-                  !selectedBuilding && styles.selectorPlaceholder,
+      {!hideLocationFields ? (
+        <>
+          {/* Row: Area Picker & Building Picker */}
+          <View style={styles.pickerRow}>
+            {/* Area Field */}
+            <View style={styles.pickerFieldHalf}>
+              <Text style={styles.fieldLabel}>Khu vực trong trường</Text>
+              <Pressable
+                disabled={disabled}
+                onPress={() => setAreaModalVisible(true)}
+                style={({ pressed }) => [
+                  styles.selectorTrigger,
+                  Boolean(errors?.areaId) && styles.fieldErrorBorder,
+                  disabled && styles.disabledTrigger,
+                  pressed && !disabled && styles.pressedTrigger,
                 ]}
-                numberOfLines={1}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  selectedArea ? `Khu vực: ${selectedArea.name}` : "Chọn khu vực"
+                }
               >
-                {selectedBuilding
-                  ? selectedBuilding.name
-                  : selectedAreaId
-                  ? "Chọn tòa..."
-                  : "Chờ chọn khu"}
-              </Text>
+                <View style={styles.selectorTriggerContent}>
+                  <MaterialCommunityIcons
+                    name="map-marker-outline"
+                    size={18}
+                    color={selectedArea ? colors.primary : colors.muted}
+                  />
+                  <Text
+                    style={[
+                      styles.selectorTriggerText,
+                      !selectedArea && styles.selectorPlaceholder,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {selectedArea ? selectedArea.name : "Chọn khu vực..."}
+                  </Text>
+                </View>
+                <MaterialCommunityIcons
+                  name="chevron-down"
+                  size={18}
+                  color={colors.muted}
+                />
+              </Pressable>
+              {errors?.areaId ? (
+                <Text style={styles.errorText}>{errors.areaId}</Text>
+              ) : null}
             </View>
-            <MaterialCommunityIcons
-              name="chevron-down"
-              size={18}
-              color={colors.muted}
-            />
-          </Pressable>
-          {errors?.buildingId ? (
-            <Text style={styles.errorText}>{errors.buildingId}</Text>
-          ) : null}
-        </View>
-      </View>
 
-      {/* Room / Specific Location Text Input (Max 100 chars) */}
-      <View style={styles.inputGroup}>
-        <View style={styles.inputLabelRow}>
-          <Text style={styles.fieldLabel}>Phòng / Vị trí cụ thể trong tòa</Text>
-          <Text style={styles.charCounter}>{(roomText || "").length}/100</Text>
-        </View>
-        <View
-          style={[
-            styles.inputWrapper,
-            Boolean(errors?.roomText) && styles.fieldErrorBorder,
-          ]}
-        >
-          <MaterialCommunityIcons
-            name="door-open"
-            size={20}
-            color={colors.muted}
-            style={styles.inputLeadingIcon}
-          />
-          <TextInput
-            style={styles.textInput}
-            value={roomText || ""}
-            onChangeText={(t) => onChangeRoomText((t || "").slice(0, 100))}
-            placeholder="Ví dụ: P.302, Thư viện tầng 2 bàn 14, Căn tin..."
-            placeholderTextColor={colors.muted}
-            editable={!disabled}
-            maxLength={100}
-          />
-        </View>
-        {errors?.roomText ? (
-          <Text style={styles.errorText}>{errors.roomText}</Text>
-        ) : null}
-      </View>
+            {/* Building Field */}
+            {(!selectedAreaId || buildingOptions.length > 0) ? (
+              <View style={styles.pickerFieldHalf}>
+                <Text style={styles.fieldLabel}>{subLocation.label}</Text>
+                <Pressable
+                  disabled={disabled || !selectedAreaId}
+                  onPress={() => setBuildingModalVisible(true)}
+                  style={({ pressed }) => [
+                    styles.selectorTrigger,
+                    Boolean(errors?.buildingId) && styles.fieldErrorBorder,
+                    (!selectedAreaId || disabled) && styles.disabledTrigger,
+                    pressed && !disabled && Boolean(selectedAreaId) && styles.pressedTrigger,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    selectedBuilding ? `${subLocation.label}: ${selectedBuilding.name}` : `Chọn ${subLocation.label}`
+                  }
+                >
+                  <View style={styles.selectorTriggerContent}>
+                    <MaterialCommunityIcons
+                      name="office-building-outline"
+                      size={18}
+                      color={selectedBuilding ? colors.primary : colors.muted}
+                    />
+                    <Text
+                      style={[
+                        styles.selectorTriggerText,
+                        !selectedBuilding && styles.selectorPlaceholder,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {selectedBuilding
+                        ? selectedBuilding.name
+                        : subLocation.placeholder}
+                    </Text>
+                  </View>
+                  <MaterialCommunityIcons
+                    name="chevron-down"
+                    size={18}
+                    color={colors.muted}
+                  />
+                </Pressable>
+                {errors?.buildingId ? (
+                  <Text style={styles.errorText}>{errors.buildingId}</Text>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
 
-      {/* Custom Location / Outside Campus Input (Max 255 chars) */}
-      <View style={styles.inputGroup}>
-        <View style={styles.inputLabelRow}>
-          <Text style={styles.fieldLabel}>Vị trí khác / Ngoài khuôn viên trường (nếu có)</Text>
-          <Text style={styles.charCounter}>{(customLocation || "").length}/255</Text>
-        </View>
-        <View
-          style={[
-            styles.inputWrapper,
-            Boolean(errors?.customLocation) && styles.fieldErrorBorder,
-          ]}
-        >
-          <MaterialCommunityIcons
-            name="compass-outline"
-            size={20}
-            color={colors.muted}
-            style={styles.inputLeadingIcon}
-          />
-          <TextInput
-            style={styles.textInput}
-            value={customLocation || ""}
-            onChangeText={(t) => onChangeCustomLocation((t || "").slice(0, 255))}
-            placeholder="Ví dụ: Quán cafe cổng sau, bãi đỗ xe máy đối diện cổng 1..."
-            placeholderTextColor={colors.muted}
-            editable={!disabled}
-            maxLength={255}
-          />
-        </View>
-        {errors?.customLocation ? (
-          <Text style={styles.errorText}>{errors.customLocation}</Text>
-        ) : null}
-      </View>
+          {/* Room / Specific Location Text Input (Max 100 chars) */}
+          <View style={styles.inputGroup}>
+            <View style={styles.inputLabelRow}>
+              <Text style={styles.fieldLabel}>Phòng / Vị trí cụ thể trong tòa</Text>
+              <Text style={styles.charCounter}>{(roomText || "").length}/100</Text>
+            </View>
+            <View
+              style={[
+                styles.inputWrapper,
+                Boolean(errors?.roomText) && styles.fieldErrorBorder,
+              ]}
+            >
+              <MaterialCommunityIcons
+                name="door-open"
+                size={20}
+                color={colors.muted}
+                style={styles.inputLeadingIcon}
+              />
+              <TextInput
+                style={styles.textInput}
+                value={roomText || ""}
+                onChangeText={(t) => onChangeRoomText((t || "").slice(0, 100))}
+                placeholder="Ví dụ: P.302, Thư viện tầng 2 bàn 14, Căn tin..."
+                placeholderTextColor={colors.muted}
+                editable={!disabled}
+                maxLength={100}
+              />
+            </View>
+            {errors?.roomText ? (
+              <Text style={styles.errorText}>{errors.roomText}</Text>
+            ) : null}
+          </View>
+
+          {/* Custom Location / Outside Campus Input (Max 255 chars) */}
+          <View style={styles.inputGroup}>
+            <View style={styles.inputLabelRow}>
+              <Text style={styles.fieldLabel}>Vị trí khác / Ngoài khuôn viên trường (nếu có)</Text>
+              <Text style={styles.charCounter}>{(customLocation || "").length}/255</Text>
+            </View>
+            <View
+              style={[
+                styles.inputWrapper,
+                Boolean(errors?.customLocation) && styles.fieldErrorBorder,
+              ]}
+            >
+              <MaterialCommunityIcons
+                name="compass-outline"
+                size={20}
+                color={colors.muted}
+                style={styles.inputLeadingIcon}
+              />
+              <TextInput
+                style={styles.textInput}
+                value={customLocation || ""}
+                onChangeText={(t) => onChangeCustomLocation((t || "").slice(0, 255))}
+                placeholder="Ví dụ: Quán cafe cổng sau, bãi đỗ xe máy đối diện cổng 1..."
+                placeholderTextColor={colors.muted}
+                editable={!disabled}
+                maxLength={255}
+              />
+            </View>
+            {errors?.customLocation ? (
+              <Text style={styles.errorText}>{errors.customLocation}</Text>
+            ) : null}
+          </View>
+        </>
+      ) : null}
 
       {/* FOUND Post Only: Handover Point Section */}
       {postType === "FOUND" && (
