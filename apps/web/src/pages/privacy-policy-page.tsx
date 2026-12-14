@@ -363,7 +363,7 @@ export function PrivacyPolicyPage() {
                 <CheckCircle2 size={18} />
                 <span>
                   <strong>Giảm thiểu dữ liệu (Data Minimization):</strong> Chỉ thu thập thông tin tối thiểu cần thiết để xác định
-                  và liên hệ trao trả. Nghiêm cấm thu thập thông tin tài chính, mật khẩu hoặc số giấy tờ định danh đầy đủ.
+                  và liên hệ trao trả. Nghiêm cấm thu thập thông tin tài chính, mật khẩu hoặc công khai số giấy tờ định danh. Riêng số CCCD (12 chữ số) chỉ được thu thập có mã hóa khi hai bên lập <strong>Biên bản bàn giao trực tiếp</strong> hoặc khi nhận đồ tại quầy, được che mờ hiển thị mặc định và chỉ dùng để đối chiếu khi có tranh chấp.
                 </span>
               </li>
               <li className="privacy-rule-item allowed">

@@ -347,7 +347,7 @@ export function PostDetailPage() {
                   {custodyNotice ? (custodyNotice.includes("lưu kho") ? "✅ Đã bàn giao vào kho Staff" : "✅ Đã gửi Yêu cầu Bàn giao Custody") : "📦 Gửi đồ vào Quầy Lost & Found (Custody)"}
                 </strong>
                 <span style={{ fontSize: "0.85rem", color: "#4b5563" }}>
-                  {custodyNotice ? custodyNotice : "Bạn có thể mang tài sản đến gửi tại Quầy Staff để nhân viên lưu kho & quản lý an toàn."}
+                  {custodyNotice ? custodyNotice : "Bạn có thể mang tài sản đến gửi tại Quầy Staff, hoặc nếu bận không ghé quầy được, hãy nhắn tin với người mất trong Trao đổi riêng để hẹn gặp mặt trực tiếp & lập biên bản bàn giao."}
                 </span>
               </div>
               {!custodyNotice && (

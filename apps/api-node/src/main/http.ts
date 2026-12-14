@@ -1,6 +1,7 @@
 import express, { Router } from "express";
 import jwt from "jsonwebtoken";
 import { createAppointmentRoutes } from "../modules/appointments/interfaces/http/appointment.routes.js";
+import { createStaffDirectHandoverRoutes } from "../modules/appointments/interfaces/http/staff-direct-handover.routes.js";
 import { createActivityRoutes } from "../modules/activity/interfaces/http/activity.routes.js";
 import { createAdminCatalogController } from "../modules/admin/interfaces/http/admin-catalog.controller.js";
 import { createAdminReportingController } from "../modules/admin/interfaces/http/admin-reporting.controller.js";
@@ -57,6 +58,7 @@ export function createHttpRoutes(services: ApplicationServices) {
   const damageInspectionController = createDamageInspectionController({ service: services.damageInspectionService ?? defaultDamageInspectionService });
   return {
     appointmentRoutes: createAppointmentRoutes(services.appointmentService,auth),
+    staffDirectHandoverRoutes: createStaffDirectHandoverRoutes(services.appointmentService, auth),
     activityRoutes: createActivityRoutes(services.activityService,auth),
     adminRoutes: createAdminRoutes({ adminCatalogController, adminReportingController, adminUserController, auth }),
     handoverRoutes: createHandoverRoutes({ adminCatalogController }),
