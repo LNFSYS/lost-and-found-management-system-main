@@ -306,6 +306,98 @@ export interface ClaimVerificationState {
 
 export type AppointmentStatus = "PENDING" | "ACCEPTED" | "REJECTED" | "CANCELLED" | "COMPLETED" | "RESCHEDULED";
 export type AppointmentAction = "ACCEPT" | "REJECT" | "CANCEL" | "CONFIRM" | "DISPUTE" | "NO_SHOW";
+export type HandoverMinutesStatus = "DRAFT" | "PENDING_OWNER" | "CONFIRMED" | "DISPUTED" | "CANCELLED";
+
+export interface HandoverMinutesSummary {
+  id: string;
+  documentNumber: string;
+  status: HandoverMinutesStatus;
+  version: number;
+  finderConfirmedAt: string | null;
+  ownerConfirmedAt: string | null;
+  finderCccdMasked: string;
+  ownerCccdMasked: string | null;
+  lockedAt: string | null;
+}
+
+export interface DirectHandoverMinutesDetail {
+  id: string;
+  appointmentId: string;
+  documentNumber: string;
+  status: HandoverMinutesStatus;
+  version: number;
+  itemTitle: string;
+  itemQuantity: number;
+  accessories: string | null;
+  conditionNotes: string;
+  handoverContent: string;
+  handoverLocation: string;
+  handoverAt: string;
+  finder: {
+    userId: string;
+    fullName: string;
+    phone: string;
+    cccd: string | null;
+    cccdMasked: string;
+    confirmedAt: string | null;
+  };
+  owner: {
+    userId: string;
+    fullName: string | null;
+    phone: string | null;
+    cccd: string | null;
+    cccdMasked: string | null;
+    confirmedAt: string | null;
+  };
+  disputeReason: string | null;
+  lockedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HandoverMinutesResponse {
+  appointmentId: string;
+  appointmentStatus: AppointmentStatus;
+  proposedAt: string;
+  location: string | null;
+  participantRole: "FINDER" | "OWNER";
+  minutes: DirectHandoverMinutesDetail | null;
+  prefill: {
+    itemTitle: string;
+    handoverLocation: string;
+    handoverAt: string;
+    finderFullName: string;
+    finderPhone: string;
+    ownerFullName: string;
+    ownerPhone: string;
+  };
+}
+
+export interface DamageDefectItem {
+  class: string;
+  labelVn: string;
+  confidence: number;
+  bbox: [number, number, number, number];
+}
+
+export interface DamageAnalysisResult {
+  conditionScore: number;
+  grade: string;
+  statusText: string;
+  damagePercentage: number;
+  totalDefects: number;
+  defectCounts: Record<string, number>;
+  defectDetails: DamageDefectItem[];
+  annotatedImage: string;
+}
+
+export interface WorkflowRealtimeNotification {
+  eventId: string;
+  workflow: "CLAIM" | "CHAT" | "APPOINTMENT" | "RETURN" | "CUSTODY";
+  roomId: string | null;
+  notification: AppNotification;
+}
+
 export interface AppointmentRecord {
   id: string;
   claimId: string;
@@ -325,10 +417,11 @@ export interface AppointmentRecord {
   noShowUserId: string | null;
   custodyAuthorized: boolean;
   completedAt: string | null;
+  handoverMinutes?: HandoverMinutesSummary | null;
   events: { id: string; action: string; actorId: string | null; createdAt: string; note?: string | null }[];
 }
 export interface AppointmentListResponse { results: AppointmentRecord[]; total: number }
-export interface PublicHandoverPoint { id: string; name: string; address?: string | null; openingHours?: string | null }
+export interface PublicHandoverPoint { id: string; name: string; address?: string | null; openingHours?: string | null; isActive?: boolean }
 
 export interface MatchSummary {
   candidateCount: number;
@@ -500,6 +593,7 @@ export interface HandoverPoint {
   name: string;
   address?: string | null;
   openingHours?: string | null;
+  isActive?: boolean;
 }
 
 export interface CreateCustodyRequestPayload {
@@ -991,6 +1085,178 @@ export function subscribeClaimChatSocket(handlers: { roomId?: string; onSocket: 
   };
 }
 
+export interface RealtimeHandlers {
+  roomId?: string;
+  onConnected?: () => void;
+  onNotification?: (event: WorkflowRealtimeNotification) => void;
+}
+
+/**
+ * Subscribe to the backend SSE `/realtime` stream on both Web (fetch ReadableStream)
+ * and React Native (XMLHttpRequest progressive responseText).
+ */
+export function subscribeRealtime(handlers: RealtimeHandlers) {
+  let stopped = false;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let abortController: AbortController | null = null;
+  let activeXhr: XMLHttpRequest | null = null;
+  const roomQuery = handlers.roomId ? `?roomId=${encodeURIComponent(handlers.roomId)}` : "";
+
+  const dispatchFrame = (frame: string) => {
+    let event = "message";
+    const data: string[] = [];
+    for (const line of frame.split(/\r?\n/)) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    if (!data.length) return;
+    let value: unknown;
+    try { value = JSON.parse(data.join("\n")); } catch { return; }
+    if (event === "realtime.connected") handlers.onConnected?.();
+    if (event === "workflow.notification" && value && typeof value === "object") {
+      handlers.onNotification?.(value as WorkflowRealtimeNotification);
+    }
+  };
+
+  const wait = (ms: number) =>
+    new Promise<void>((resolve) => {
+      if (stopped) { resolve(); return; }
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        resolve();
+      }, ms);
+    });
+
+  const connectWithFetch = async (token: string | null): Promise<"retry" | "unauthenticated" | "stop"> => {
+    const controller = new AbortController();
+    abortController = controller;
+    const headers: Record<string, string> = { Accept: "text/event-stream" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const response = await fetch(`${API_BASE_URL}/realtime${roomQuery}`, {
+      headers,
+      credentials: "include",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (response.status === 401) return "unauthenticated";
+    if (response.status === 403 || response.status === 404) return "stop";
+    if (!response.ok || !response.body) return "retry";
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (!stopped && !controller.signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        for (;;) {
+          const boundary = /\r?\n\r?\n/.exec(buffer);
+          if (!boundary || boundary.index === undefined) break;
+          dispatchFrame(buffer.slice(0, boundary.index));
+          buffer = buffer.slice(boundary.index + boundary[0].length);
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+      if (abortController === controller) abortController = null;
+    }
+    return "retry";
+  };
+
+  const connectWithXhr = (token: string | null) =>
+    new Promise<"retry" | "unauthenticated" | "stop">((resolve) => {
+      const xhr = new XMLHttpRequest();
+      activeXhr = xhr;
+      let cursor = 0;
+      let buffer = "";
+      let settled = false;
+      const finish = (outcome: "retry" | "unauthenticated" | "stop") => {
+        if (settled) return;
+        settled = true;
+        if (activeXhr === xhr) activeXhr = null;
+        resolve(outcome);
+      };
+
+      xhr.open("GET", `${API_BASE_URL}/realtime${roomQuery}`, true);
+      xhr.setRequestHeader("Accept", "text/event-stream");
+      if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+      xhr.withCredentials = true;
+
+      const drain = () => {
+        const text = xhr.responseText ?? "";
+        if (text.length <= cursor) return;
+        buffer += text.slice(cursor);
+        cursor = text.length;
+        for (;;) {
+          const boundary = /\r?\n\r?\n/.exec(buffer);
+          if (!boundary || boundary.index === undefined) break;
+          dispatchFrame(buffer.slice(0, boundary.index));
+          buffer = buffer.slice(boundary.index + boundary[0].length);
+        }
+      };
+
+      xhr.onprogress = () => {
+        if (!stopped && xhr.status === 200) drain();
+      };
+      xhr.onreadystatechange = () => {
+        if (stopped) return;
+        if (xhr.readyState >= 3 && xhr.status === 200) drain();
+        if (xhr.readyState === 4) {
+          if (xhr.status === 401) finish("unauthenticated");
+          else if (xhr.status === 403 || xhr.status === 404) finish("stop");
+          else finish("retry");
+        }
+      };
+      xhr.onerror = () => finish("retry");
+      xhr.onabort = () => finish("stop");
+      xhr.send();
+    });
+
+  void (async () => {
+    let retryDelay = 500;
+    while (!stopped) {
+      let token = await tokenStorage.get().catch(() => null);
+      if (!token) {
+        const session = await renewSession().catch(() => null);
+        token = session?.accessToken ?? null;
+      }
+      if (stopped) return;
+      if (!token) {
+        await wait(retryDelay);
+        retryDelay = Math.min(10_000, retryDelay * 2);
+        continue;
+      }
+      try {
+        const outcome = Platform.OS === "web" ? await connectWithFetch(token) : await connectWithXhr(token);
+        if (stopped || outcome === "stop") return;
+        if (outcome === "unauthenticated") {
+          await renewSession().catch(() => null);
+          retryDelay = 500;
+        } else {
+          retryDelay = 500;
+        }
+      } catch {
+        if (stopped) return;
+      }
+      await wait(retryDelay);
+      retryDelay = Math.min(10_000, retryDelay * 2);
+    }
+  })();
+
+  return () => {
+    stopped = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+    abortController?.abort();
+    abortController = null;
+    if (activeXhr) {
+      try { activeXhr.abort(); } catch {}
+      activeXhr = null;
+    }
+  };
+}
+
 function mediaApiPath(path: string) {
   const base = new URL(API_BASE_URL);
   const url = new URL(path, `${API_BASE_URL}/`);
@@ -1065,6 +1331,20 @@ export function getApiErrorCode(error: unknown): string | undefined {
 
 export function getApiErrorStatus(error: unknown): number | undefined {
   return isAxiosError(error) ? error.response?.status : undefined;
+}
+
+export function getApiFieldErrors(error: unknown): Record<string, string[]> {
+  if (!isAxiosError(error)) return {};
+  const rawErrors = (error.response?.data as { errors?: unknown } | undefined)?.errors;
+  if (!rawErrors || typeof rawErrors !== "object") return {};
+  const fieldErrors: Record<string, string[]> = {};
+  for (const [field, messages] of Object.entries(rawErrors)) {
+    if (Array.isArray(messages)) {
+      const valid = messages.filter((msg): msg is string => typeof msg === "string" && msg.trim().length > 0);
+      if (valid.length > 0) fieldErrors[field] = valid;
+    }
+  }
+  return fieldErrors;
 }
 
 export function getApiErrorMessage(error: unknown) {
@@ -1244,11 +1524,60 @@ export const appointmentService = {
   list: (filters: { claimId?: string; page?: number } = {}) =>
     api.get<AppointmentListResponse>(`/appointments${buildQueryString(filters)}`).then((response) => response.data),
   get: (appointmentId: string) => api.get<AppointmentRecord>(`/appointments/${appointmentId}`).then((response) => response.data),
-  create: (payload: { claimId: string; proposedAt: string; handoverPointId: string; requestKey?: string }) =>
+  create: (payload: { claimId: string; proposedAt: string; handoverPointId?: string; customLocation?: string; requestKey?: string }) =>
     api.post<AppointmentRecord>("/appointments", { ...payload, requestKey: payload.requestKey ?? createRequestUuid() }).then((response) => response.data),
   act: (appointmentId: string, payload: { action: AppointmentAction; version: number; physicallyChecked?: boolean; reason?: string; requestKey?: string }) =>
     api.post<AppointmentRecord>(`/appointments/${appointmentId}/actions`, { ...payload, requestKey: payload.requestKey ?? createRequestUuid() }).then((response) => response.data),
+  getMinutes: (appointmentId: string) =>
+    api.get<HandoverMinutesResponse>(`/appointments/${appointmentId}/minutes`).then((response) => response.data),
+  saveMinutesDraft: (
+    appointmentId: string,
+    payload: {
+      itemTitle?: string;
+      itemQuantity?: number;
+      accessories?: string | null;
+      conditionNotes?: string;
+      handoverContent?: string;
+      handoverLocation?: string;
+      finderFullName?: string;
+      finderPhone?: string;
+      finderCccd?: string;
+      ownerFullName?: string;
+      ownerPhone?: string;
+      ownerCccd?: string;
+      version?: number;
+    },
+  ) => api.put<HandoverMinutesResponse>(`/appointments/${appointmentId}/minutes`, payload).then((response) => response.data),
+  confirmMinutes: (
+    appointmentId: string,
+    payload: {
+      version: number;
+      requestKey: string;
+      physicallyChecked: boolean;
+      itemTitle?: string;
+      itemQuantity?: number;
+      accessories?: string | null;
+      conditionNotes?: string;
+      handoverContent?: string;
+      handoverLocation?: string;
+      finderFullName?: string;
+      finderPhone?: string;
+      finderCccd?: string;
+      ownerFullName?: string;
+      ownerPhone?: string;
+      ownerCccd?: string;
+    },
+  ) => api.post<{ appointment: AppointmentRecord; minutes: HandoverMinutesResponse }>(`/appointments/${appointmentId}/minutes/confirm`, payload).then((response) => response.data),
   listHandoverPoints: () => postService.listPublicHandoverPoints(),
+};
+
+export const damageInspectionService = {
+  analyze: async (file: MobileImageFile): Promise<DamageAnalysisResult> => {
+    const formData = new FormData();
+    await appendFileToFormData(formData, "file", file);
+    return api.post<DamageAnalysisResult>("/damage-inspection/analyze", formData, { timeout: 60_000 }).then((response) => response.data);
+  },
+  getStatus: () => api.get<{ status: string; runtime: string }>("/damage-inspection/status").then((response) => response.data),
 };
 
 export const activityService = {

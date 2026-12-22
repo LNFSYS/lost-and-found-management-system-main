@@ -1,20 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, AppState, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import DateTimePicker, { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorBanner } from "@/components/ui/error-banner";
+import { Input } from "@/components/ui/input";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { SecureImage } from "@/components/secure-image";
 import { claimRoleLabels } from "@/constants/labels";
 import { colors, radii, spacing } from "@/constants/theme";
 import { useAuth } from "@/context/auth-context";
-import { appointmentService, claimService, createRequestUuid, getApiErrorMessage, returnService, type AppointmentRecord, type ClaimRecord, type CompletedReturn, type PublicHandoverPoint } from "@/services/api";
+import { appointmentService, claimService, createRequestUuid, getApiErrorMessage, returnService, subscribeRealtime, type AppointmentRecord, type ClaimRecord, type CompletedReturn, type PublicHandoverPoint } from "@/services/api";
 
 const appointmentLabels: Record<AppointmentRecord["status"], string> = {
   PENDING: "Chờ phản hồi",
@@ -57,6 +58,12 @@ function AppointmentCard({ appointment, userId }: { appointment: AppointmentReco
       </View>
       <View style={styles.appointmentFooter}>
         <View style={[styles.statusPill, { backgroundColor: tone.background }]}><Text style={[styles.statusText, { color: tone.color }]}>{appointmentLabels[appointment.status]}</Text></View>
+        {appointment.handoverMinutes ? (
+          <View style={styles.minutesPill}>
+            <MaterialCommunityIcons name="file-document-outline" size={12} color={colors.primaryDark} />
+            <Text style={styles.minutesPillText}>{appointment.handoverMinutes.documentNumber}</Text>
+          </View>
+        ) : null}
         <Text numberOfLines={1} style={styles.locationText}><MaterialCommunityIcons name="map-marker-outline" size={13} color={colors.muted} /> {appointment.location || "Chưa chọn điểm hẹn"}</Text>
       </View>
       <Text style={styles.roleNote}>{appointment.finderId === userId ? "Bạn là người nhặt" : "Bạn là người nhận"} · {appointment.finderResponse === "CONFIRMED" ? `${claimRoleLabels.FINDER} đã xác nhận` : appointment.finderResponse === "DISPUTED" ? `${claimRoleLabels.FINDER} yêu cầu đối soát` : `${claimRoleLabels.FINDER} chưa xác nhận`} · {appointment.ownerResponse === "CONFIRMED" ? "Người nhận đã xác nhận" : appointment.ownerResponse === "DISPUTED" ? "Người nhận yêu cầu đối soát" : "Người nhận chưa xác nhận"}</Text>
@@ -83,6 +90,8 @@ export default function AppointmentsScreen() {
   const [claim, setClaim] = useState<ClaimRecord | null>(null);
   const [points, setPoints] = useState<PublicHandoverPoint[]>([]);
   const [selectedPoint, setSelectedPoint] = useState("");
+  const [locationMode, setLocationMode] = useState<"point" | "custom">("point");
+  const [customLocation, setCustomLocation] = useState("");
   const [proposedAt, setProposedAt] = useState<Date | null>(null);
   const [pickerMode, setPickerMode] = useState<"date" | "time" | "datetime" | null>(null);
   const [page, setPage] = useState(1);
@@ -95,7 +104,7 @@ export default function AppointmentsScreen() {
   const [defaultProposedDate] = useState(() => new Date(Date.now() + 60 * 60 * 1000));
   const [loadingPoints, setLoadingPoints] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const requestKey = useRef<string | null>(null);
+  const requestKey = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const load = useCallback(async (refresh = false) => {
     setError(null);
@@ -125,6 +134,39 @@ export default function AppointmentsScreen() {
     return () => clearTimeout(timer);
   }, [load]);
 
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      const syncQuiet = () => {
+        if (!active || creating) return;
+        void appointmentService.list({ claimId, page: 1 }).then((appointmentResult) => {
+          if (!active) return;
+          setAppointments((prev) => (JSON.stringify(prev) === JSON.stringify(appointmentResult.results) ? prev : appointmentResult.results));
+          setTotal(appointmentResult.total);
+          setHasMore(appointmentResult.total > appointmentResult.results.length);
+        }).catch(() => undefined);
+      };
+      syncQuiet();
+      const timer = setInterval(syncQuiet, 5000);
+      const unsubscribe = subscribeRealtime({
+        onNotification: (event) => {
+          if (event.workflow === "APPOINTMENT" || event.workflow === "RETURN" || event.workflow === "CHAT") {
+            syncQuiet();
+          }
+        },
+      });
+      const sub = AppState.addEventListener("change", (nextState) => {
+        if (nextState === "active") syncQuiet();
+      });
+      return () => {
+        active = false;
+        clearInterval(timer);
+        unsubscribe();
+        sub.remove();
+      };
+    }, [claimId, creating]),
+  );
+
   useEffect(() => {
     let active = true;
     if (!claimId) {
@@ -142,9 +184,10 @@ export default function AppointmentsScreen() {
       void Promise.all([appointmentService.listHandoverPoints(), claimService.get(claimId)])
         .then(([result, claimResult]) => {
           if (!active) return;
-          const usable = result.handoverPoints;
+          const usable = result.handoverPoints.filter((p) => p.isActive !== false);
           setPoints(usable);
           setSelectedPoint((current) => current || usable[0]?.id || "");
+          if (usable.length === 0) setLocationMode("custom");
           setClaim(claimResult);
         })
         .catch((pointError) => { if (active) setError(getApiErrorMessage(pointError)); })
@@ -186,14 +229,23 @@ export default function AppointmentsScreen() {
   };
 
   const createAppointment = async () => {
-    if (!claimId || !claim || !proposedAt || !selectedPoint || creating) return;
+    if (!claimId || !claim || !proposedAt || creating) return;
+    const trimmedCustom = customLocation.trim();
     if (proposedAt.getTime() <= Date.now()) { setError("Chọn thời gian hẹn trong tương lai."); return; }
     if (!claim.appointmentEligible) { setError("Người nhặt chưa xác nhận đủ điều kiện để đề xuất lịch gặp."); return; }
+    if (locationMode === "point" ? !selectedPoint : trimmedCustom.length < 3 || trimmedCustom.length > 255) {
+      setError("Vui lòng chọn điểm hẹn hoặc nhập địa điểm riêng (3–255 ký tự).");
+      return;
+    }
+    const destination = locationMode === "point" ? { handoverPointId: selectedPoint } : { customLocation: trimmedCustom };
+    const fingerprint = JSON.stringify([claimId, proposedAt.toISOString(), destination]);
+    if (requestKey.current?.fingerprint !== fingerprint) {
+      requestKey.current = { fingerprint, key: createRequestUuid() };
+    }
     setCreating(true);
     setError(null);
-    requestKey.current ??= createRequestUuid();
     try {
-      const created = await appointmentService.create({ claimId, proposedAt: proposedAt.toISOString(), handoverPointId: selectedPoint, requestKey: requestKey.current });
+      const created = await appointmentService.create({ claimId, proposedAt: proposedAt.toISOString(), ...destination, requestKey: requestKey.current.key });
       requestKey.current = null;
       router.push(`/appointments/${created.id}` as never);
     } catch (createError) {
@@ -221,10 +273,31 @@ export default function AppointmentsScreen() {
             <Text style={styles.fieldLabel}>Thời gian gặp</Text>
             <Pressable accessibilityRole="button" onPress={() => setPickerMode(Platform.OS === "ios" ? "datetime" : "date")} style={styles.dateButton}><MaterialCommunityIcons name="calendar-clock-outline" size={19} color={colors.primary} /><Text style={styles.dateButtonText}>{proposedAt ? new Intl.DateTimeFormat("vi-VN", { dateStyle: "full", timeStyle: "short" }).format(proposedAt) : "Chọn ngày và giờ"}</Text></Pressable>
             {pickerMode ? <View style={styles.pickerPanel}><DateTimePicker value={proposedAt ?? defaultProposedDate} mode={Platform.OS === "ios" ? "datetime" : pickerMode === "time" ? "time" : "date"} minimumDate={new Date()} display={Platform.OS === "ios" ? "spinner" : "default"} onChange={onDateTimeChange} />{Platform.OS === "ios" ? <Button title="Xong" variant="secondary" onPress={() => setPickerMode(null)} /> : null}</View> : null}
-            <Text style={styles.fieldLabel}>Điểm bàn giao an toàn</Text>
-            {loadingPoints ? <ActivityIndicator color={colors.primary} /> : <View style={styles.pointsList}>{points.map((point) => <Pressable key={point.id} accessibilityRole="radio" accessibilityState={{ selected: selectedPoint === point.id }} onPress={() => setSelectedPoint(point.id)} style={[styles.pointCard, selectedPoint === point.id && styles.pointCardSelected]}><MaterialCommunityIcons name={selectedPoint === point.id ? "radiobox-marked" : "radiobox-blank"} size={20} color={selectedPoint === point.id ? colors.primary : colors.muted} /><View style={styles.headerCopy}><Text style={styles.pointName}>{point.name}</Text><Text style={styles.pointAddress}>{point.address ?? "Điểm bàn giao được trường quản lý"}</Text></View></Pressable>)}</View>}
-            {points.length === 0 && !loadingPoints ? <Text style={styles.muted}>Chưa có điểm bàn giao khả dụng. Hãy thử tải lại sau.</Text> : null}
-            <Button title="Gửi đề xuất lịch" onPress={() => void createAppointment()} loading={creating} disabled={!claim.appointmentEligible || !proposedAt || !selectedPoint || !points.length} />
+            <Text style={styles.fieldLabel}>Địa điểm gặp mặt</Text>
+            <View style={styles.modeRow}>
+              <Pressable accessibilityRole="radio" accessibilityState={{ selected: locationMode === "point" }} onPress={() => setLocationMode("point")} style={[styles.modeChip, locationMode === "point" && styles.modeChipActive]}>
+                <Text style={[styles.modeChipText, locationMode === "point" && styles.modeChipTextActive]}>Điểm bàn giao</Text>
+              </Pressable>
+              <Pressable accessibilityRole="radio" accessibilityState={{ selected: locationMode === "custom" }} onPress={() => setLocationMode("custom")} style={[styles.modeChip, locationMode === "custom" && styles.modeChipActive]}>
+                <Text style={[styles.modeChipText, locationMode === "custom" && styles.modeChipTextActive]}>Địa điểm riêng</Text>
+              </Pressable>
+            </View>
+            {locationMode === "point" ? (
+              loadingPoints ? <ActivityIndicator color={colors.primary} /> : (
+                <>
+                  <View style={styles.pointsList}>{points.map((point) => <Pressable key={point.id} accessibilityRole="radio" accessibilityState={{ selected: selectedPoint === point.id }} onPress={() => setSelectedPoint(point.id)} style={[styles.pointCard, selectedPoint === point.id && styles.pointCardSelected]}><MaterialCommunityIcons name={selectedPoint === point.id ? "radiobox-marked" : "radiobox-blank"} size={20} color={selectedPoint === point.id ? colors.primary : colors.muted} /><View style={styles.headerCopy}><Text style={styles.pointName}>{point.name}</Text><Text style={styles.pointAddress}>{point.address ?? "Điểm bàn giao được trường quản lý"}</Text></View></Pressable>)}</View>
+                  {points.length === 0 ? <Text style={styles.muted}>Chưa có điểm bàn giao khả dụng. Bạn có thể chọn Địa điểm riêng.</Text> : null}
+                </>
+              )
+            ) : (
+              <Input label="Địa điểm hẹn riêng *" value={customLocation} onChangeText={setCustomLocation} maxLength={255} placeholder="Ví dụ: Sảnh thư viện, cổng chính…" />
+            )}
+            <Button
+              title="Gửi đề xuất lịch"
+              onPress={() => void createAppointment()}
+              loading={creating}
+              disabled={!claim.appointmentEligible || !proposedAt || (locationMode === "point" ? !selectedPoint || !points.length : customLocation.trim().length < 3)}
+            />
           </>}
         </Card> : null}
         {claimId && !claim && !loadingPoints ? <Card style={styles.infoBox}><MaterialCommunityIcons name="information-outline" size={18} color={colors.warning} /><Text style={styles.infoText}>Không tải được yêu cầu để đề xuất lịch. Mở lại từ phòng chat.</Text></Card> : null}
@@ -246,6 +319,7 @@ const styles = StyleSheet.create({
   proposalCard: { gap: spacing.md }, proposalHeading: { flexDirection: "row", alignItems: "center", gap: spacing.md }, proposalIcon: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: colors.primarySoft }, proposalTitle: { color: colors.ink, fontSize: 16, fontWeight: "900" }, proposalSubtitle: { color: colors.muted, fontSize: 12, marginTop: 2 },
   infoBox: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, borderRadius: radii.control, backgroundColor: colors.warningSoft }, infoText: { flex: 1, color: colors.warning, fontSize: 12, lineHeight: 18 }, fieldLabel: { color: colors.ink, fontSize: 13, fontWeight: "800" }, dateButton: { minHeight: 48, paddingHorizontal: spacing.md, flexDirection: "row", alignItems: "center", gap: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radii.control, backgroundColor: colors.surface }, dateButtonText: { color: colors.ink, fontSize: 13, flex: 1 }, pickerPanel: { padding: spacing.sm, borderRadius: radii.control, backgroundColor: colors.surfaceMuted, gap: spacing.sm }, pointsList: { gap: spacing.xs }, pointCard: { minHeight: 58, padding: spacing.sm, flexDirection: "row", alignItems: "center", gap: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radii.control, backgroundColor: colors.surface }, pointCardSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft }, pointName: { color: colors.ink, fontSize: 13, fontWeight: "800" }, pointAddress: { color: colors.muted, fontSize: 11, marginTop: 2 }, muted: { color: colors.muted, fontSize: 12 },
   sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 2 }, sectionTitle: { color: colors.ink, fontSize: 17, fontWeight: "800" }, sectionSubtitle: { color: colors.muted, fontSize: 12, marginTop: 3 }, refreshButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  list: { gap: spacing.sm }, appointmentCard: { gap: spacing.md }, appointmentTop: { flexDirection: "row", alignItems: "center", gap: spacing.md }, itemThumb: { width: 62, height: 62, borderRadius: 14, backgroundColor: colors.surfaceMuted }, thumbPlaceholder: { width: 62, height: 62, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: colors.primarySoft }, cardCopy: { flex: 1, gap: 4 }, itemTitle: { color: colors.ink, fontSize: 14, lineHeight: 19, fontWeight: "800" }, dateText: { color: colors.muted, fontSize: 12 }, appointmentFooter: { minHeight: 34, flexDirection: "row", alignItems: "center", gap: spacing.sm, justifyContent: "space-between", borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm }, statusPill: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: radii.pill }, statusText: { fontSize: 10, fontWeight: "900" }, locationText: { flex: 1, color: colors.muted, fontSize: 11, textAlign: "right" }, roleNote: { color: colors.muted, fontSize: 11, lineHeight: 16 },
+  list: { gap: spacing.sm }, appointmentCard: { gap: spacing.md }, appointmentTop: { flexDirection: "row", alignItems: "center", gap: spacing.md }, itemThumb: { width: 62, height: 62, borderRadius: 14, backgroundColor: colors.surfaceMuted }, thumbPlaceholder: { width: 62, height: 62, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: colors.primarySoft }, cardCopy: { flex: 1, gap: 4 }, itemTitle: { color: colors.ink, fontSize: 14, lineHeight: 19, fontWeight: "800" }, dateText: { color: colors.muted, fontSize: 12 }, appointmentFooter: { minHeight: 34, flexDirection: "row", alignItems: "center", gap: spacing.sm, justifyContent: "space-between", flexWrap: "wrap", borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm }, statusPill: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: radii.pill }, statusText: { fontSize: 10, fontWeight: "900" }, minutesPill: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 8, paddingVertical: 4, borderRadius: radii.pill, backgroundColor: colors.primarySoft }, minutesPillText: { color: colors.primaryDark, fontSize: 10, fontWeight: "800" }, locationText: { flex: 1, color: colors.muted, fontSize: 11, textAlign: "right" }, roleNote: { color: colors.muted, fontSize: 11, lineHeight: 16 },
+  modeRow: { flexDirection: "row", gap: spacing.sm }, modeChip: { flex: 1, minHeight: 42, alignItems: "center", justifyContent: "center", borderRadius: radii.control, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, modeChipActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft }, modeChipText: { color: colors.muted, fontSize: 12, fontWeight: "800" }, modeChipTextActive: { color: colors.primaryDark },
   completedCard: { flexDirection: "row", alignItems: "center", gap: spacing.md }, completedIcon: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 14 }, pendingIcon: { backgroundColor: colors.warningSoft }, ratedIcon: { backgroundColor: colors.successSoft }, rateAction: { color: colors.primary, fontSize: 12, fontWeight: "900" }, smallStars: { flexDirection: "row" }, emptyCard: { alignItems: "center" }, pressed: { opacity: 0.78 },
 });

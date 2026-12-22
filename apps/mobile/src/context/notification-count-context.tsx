@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from "react";
 import { useAuth } from "@/context/auth-context";
-import { api } from "@/services/api";
+import { api, subscribeRealtime } from "@/services/api";
 
 interface NotificationCountValue { unreadCount: number; refreshUnreadCount: () => Promise<void> }
 const NotificationCountContext = createContext<NotificationCountValue | null>(null);
@@ -23,7 +23,12 @@ export function NotificationCountProvider({ children }: PropsWithChildren) {
     if (!user) return;
     const initialPoll = setTimeout(() => void refreshUnreadCount(), 0);
     const interval = setInterval(() => void refreshUnreadCount(), 60_000);
-    return () => { clearTimeout(initialPoll); clearInterval(interval); };
+    const unsubscribe = subscribeRealtime({
+      onNotification: () => {
+        void refreshUnreadCount();
+      },
+    });
+    return () => { clearTimeout(initialPoll); clearInterval(interval); unsubscribe(); };
   }, [user, refreshUnreadCount]);
 
   const value = useMemo(() => ({ unreadCount, refreshUnreadCount }), [unreadCount, refreshUnreadCount]);

@@ -3,7 +3,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, Re
 import DateTimePicker, { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import * as ImagePicker from "expo-image-picker";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { SecureImage } from "@/components/secure-image";
@@ -17,10 +17,13 @@ import { colors, radii, spacing } from "@/constants/theme";
 import { useAuth } from "@/context/auth-context";
 import { useCall } from "@/context/call-context";
 import {
+  appointmentService,
   claimService,
   createRequestUuid,
   getApiErrorMessage,
   postService,
+  subscribeClaimChatSocket,
+  subscribeRealtime,
   type ClaimDecision,
   type ClaimEvidence,
   type ClaimMessage,
@@ -32,14 +35,24 @@ import {
 
 type Panel = "chat" | "verify" | "item" | "evidence";
 type MessageCursor = { before: string; beforeId: string };
-type DecisionDraft = { action: ClaimDecision; label: string; icon: "calendar-check-outline" | "comment-question-outline" | "close-circle-outline" | "warehouse" };
+type DecisionDraft = { action: ClaimDecision; label: string; title: string; icon: "calendar-check-outline" | "comment-question-outline" | "close-circle-outline" | "warehouse" };
 
 const decisions: DecisionDraft[] = [
-  { action: "VERIFY_FOR_MEETUP", label: "Đề xuất gặp mặt", icon: "calendar-check-outline" },
-  { action: "REQUEST_MORE_INFO", label: "Yêu cầu bổ sung", icon: "comment-question-outline" },
-  { action: "DECLINE", label: "Từ chối yêu cầu", icon: "close-circle-outline" },
-  { action: "ESCALATE_TO_CUSTODY", label: "Chuyển vật phẩm vào kho trường", icon: "warehouse" },
+  { action: "VERIFY_FOR_MEETUP", label: "Đề xuất gặp mặt", title: "Đề xuất gặp mặt & Đặt lịch hẹn", icon: "calendar-check-outline" },
+  { action: "REQUEST_MORE_INFO", label: "Yêu cầu bổ sung", title: "Yêu cầu bổ sung thông tin", icon: "comment-question-outline" },
+  { action: "DECLINE", label: "Từ chối yêu cầu", title: "Từ chối claim", icon: "close-circle-outline" },
+  { action: "ESCALATE_TO_CUSTODY", label: "Chuyển vật phẩm vào kho trường", title: "Chuyển sang custody", icon: "warehouse" },
 ];
+
+const finalActions = new Set(["VERIFICATION_ACCEPTED", "VERIFICATION_DECLINED", "MORE_INFO_REQUESTED", "CUSTODY_ESCALATED", "VERIFICATION_DECISION_CORRECTED"]);
+
+function decisionLabel(value: unknown) {
+  return typeof value === "string" ? decisions.find((d) => d.action === value)?.label ?? null : null;
+}
+
+function metadataText(metadata: Record<string, unknown> | null, key: string) {
+  return typeof metadata?.[key] === "string" ? (metadata[key] as string) : null;
+}
 
 function messageTime(value: string) {
   const date = new Date(value);
@@ -60,9 +73,49 @@ function assetToFile(asset: ImagePicker.ImagePickerAsset): MobileImageFile {
   return { uri: asset.uri, name: asset.fileName || `claim-evidence-${Date.now()}.${extension}`, type: asset.mimeType || "image/jpeg", size: asset.fileSize };
 }
 
-function PersonBubble({ message, own, onOpenImage }: { message: ClaimMessage; own: boolean; onOpenImage: (url: string) => void }) {
-  const system = message.messageType === "SYSTEM" || message.content?.startsWith("⚖️ ");
-  if (system) return <View accessibilityRole="text" style={styles.systemMessage}><MaterialCommunityIcons name="scale-balance" size={17} color={colors.warning} /><Text style={styles.systemText}>{message.content?.replace(/^⚖️\s*/, "") || "Cập nhật quy trình xác minh"}</Text><Text style={styles.systemTime}>{messageTime(message.createdAt)}</Text></View>;
+function PersonBubble({
+  message,
+  own,
+  onOpenImage,
+  onOpenAppointment,
+}: {
+  message: ClaimMessage;
+  own: boolean;
+  onOpenImage: (url: string) => void;
+  onOpenAppointment?: () => void;
+}) {
+  const system =
+    message.messageType === "SYSTEM" ||
+    message.content?.startsWith("⚖️ ") ||
+    message.content?.startsWith("📅 ") ||
+    message.content?.startsWith("📝 ");
+  if (system) {
+    const iconName = message.content?.startsWith("📅 ")
+      ? "calendar-check-outline"
+      : message.content?.startsWith("📝 ")
+        ? "file-document-edit-outline"
+        : "scale-balance";
+    const isAppointmentProposalForRecipient = !own && Boolean(message.content?.includes("đã đề xuất lịch hẹn trả đồ"));
+    return (
+      <View accessibilityRole="text" style={styles.systemMessage}>
+        <View style={styles.systemHeader}>
+          <MaterialCommunityIcons name={iconName} size={17} color={colors.warning} />
+          <Text style={styles.systemText}>{message.content?.replace(/^(?:⚖️|📅|📝)\s*/, "") || "Cập nhật quy trình xác minh"}</Text>
+          <Text style={styles.systemTime}>{messageTime(message.createdAt)}</Text>
+        </View>
+        {isAppointmentProposalForRecipient ? (
+          <View style={styles.systemGuideRow}>
+            <Text style={styles.systemGuideText}>Bạn hãy vào mục Lịch hẹn để xác minh và phản hồi lịch hẹn.</Text>
+            {onOpenAppointment ? (
+              <Pressable accessibilityRole="button" onPress={onOpenAppointment} style={styles.systemGuideButton}>
+                <Text style={styles.systemGuideButtonText}>Mở Lịch hẹn</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
   return (
     <View style={[styles.messageRow, own && styles.messageRowOwn]}>
       <View style={[styles.messageBubble, own ? styles.messageOwn : styles.messageOther]}>
@@ -103,16 +156,24 @@ export default function ClaimDetailScreen() {
   const [decisionReason, setDecisionReason] = useState("");
   const [decisionPoints, setDecisionPoints] = useState<{ id: string; name: string; address: string | null }[]>([]);
   const [handoverPointId, setHandoverPointId] = useState("");
+  const [meetupLocationMode, setMeetupLocationMode] = useState<"point" | "custom">("point");
+  const [meetupCustomLocation, setMeetupCustomLocation] = useState("");
+  const [meetupAt, setMeetupAt] = useState<Date | null>(null);
   const [intakeAt, setIntakeAt] = useState<Date | null>(null);
   const [defaultIntakeDate] = useState(() => new Date(Date.now() + 60 * 60 * 1000));
   const [pickerMode, setPickerMode] = useState<"date" | "time" | "datetime" | null>(null);
+  const [loadingPoints, setLoadingPoints] = useState(false);
+  const [correctionMode, setCorrectionMode] = useState(false);
+  const [showDetailsModal, setShowDetailsModal] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [imageToView, setImageToView] = useState<string | null>(null);
   const messagesScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const initialLoad = useRef(true);
   const nearBottom = useRef(true);
   const latestMessageId = useRef<string | null>(null);
   const messageRetry = useRef<{ text: string; key: string } | null>(null);
-  const decisionRetry = useRef<string | null>(null);
+  const decisionRetry = useRef<{ fingerprint: string; key: string } | null>(null);
+  const apptRetry = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const load = useCallback(async (refresh = false) => {
     if (!claimId) return;
@@ -153,12 +214,74 @@ export default function ClaimDetailScreen() {
     return () => clearTimeout(timer);
   }, [load]);
 
+  useFocusEffect(
+    useCallback(() => {
+      if (!claimId) return;
+      void claimService.get(claimId).then(setClaim).catch(() => undefined);
+      void claimService.getVerification(claimId).then(setVerification).catch(() => undefined);
+      void claimService.listMessages(claimId).then((result) => setMessages((current) => sortMessages([...current, ...result.items]))).catch(() => undefined);
+    }, [claimId]),
+  );
+
+  const roomId = claim?.room?.id ?? claim?.roomId ?? undefined;
+
+  useEffect(() => {
+    if (!claimId || !roomId) return;
+    let active = true;
+    const syncRoom = () => {
+      if (!active) return;
+      void claimService.listMessages(claimId).then((result) => {
+        if (active) setMessages((current) => sortMessages([...current, ...result.items]));
+      }).catch(() => undefined);
+      void claimService.get(claimId).then((c) => { if (active) setClaim(c); }).catch(() => undefined);
+      void claimService.getVerification(claimId).then((v) => { if (active) setVerification(v); }).catch(() => undefined);
+    };
+    let activeSocket: import("socket.io-client").Socket | null = null;
+    const onChatMessage = (payload: unknown) => {
+      if (!active || !payload || typeof payload !== "object") return;
+      const event = payload as Record<string, unknown>;
+      if (event.roomId !== roomId || !event.message || typeof event.message !== "object") return;
+      const incoming = event.message as ClaimMessage;
+      setMessages((current) => sortMessages([...current, incoming]));
+      if (incoming.messageType === "SYSTEM") {
+        void claimService.get(claimId).then((c) => { if (active) setClaim(c); }).catch(() => undefined);
+        void claimService.getVerification(claimId).then((v) => { if (active) setVerification(v); }).catch(() => undefined);
+      }
+    };
+    const unsubscribeSocket = subscribeClaimChatSocket({
+      roomId,
+      onSocket: (socket) => {
+        if (activeSocket) activeSocket.off("chat.message", onChatMessage);
+        activeSocket = socket;
+        if (socket) {
+          socket.on("chat.message", onChatMessage);
+          syncRoom();
+        }
+      },
+    });
+    const unsubscribeSse = subscribeRealtime({
+      roomId,
+      onNotification: (event) => {
+        if (event.workflow === "APPOINTMENT" || event.workflow === "RETURN" || event.workflow === "CLAIM" || event.workflow === "CHAT") {
+          syncRoom();
+        }
+      },
+    });
+    return () => {
+      active = false;
+      if (activeSocket) activeSocket.off("chat.message", onChatMessage);
+      unsubscribeSocket();
+      unsubscribeSse();
+    };
+  }, [claimId, roomId]);
+
   useEffect(() => {
     if (!claimId) return;
     const timer = setInterval(() => {
       void claimService.listMessages(claimId).then((result) => setMessages((current) => sortMessages([...current, ...result.items]))).catch(() => undefined);
       void claimService.get(claimId).then(setClaim).catch(() => undefined);
-    }, 12000);
+      void claimService.getVerification(claimId).then(setVerification).catch(() => undefined);
+    }, 10000);
     return () => clearInterval(timer);
   }, [claimId]);
 
@@ -321,16 +444,34 @@ export default function ClaimDetailScreen() {
   };
 
   const openDecision = async (next: ClaimDecision) => {
+    if (next === "VERIFY_FOR_MEETUP" && !verification?.policy.readyForDecision) return;
     setDecision(next);
-    setDecisionReason("");
+    setDecisionReason(next === "VERIFY_FOR_MEETUP" ? "Đã đối chiếu thông tin phù hợp, hẹn gặp mặt trực tiếp để bàn giao." : "");
+    setMeetupAt(null);
+    setIntakeAt(null);
+    setMeetupLocationMode("point");
+    setMeetupCustomLocation("");
+    setPickerMode(null);
+    setModalError(null);
     setError(null);
-    if (next === "ESCALATE_TO_CUSTODY") {
+    if (next === "ESCALATE_TO_CUSTODY" || next === "VERIFY_FOR_MEETUP") {
+      setDecisionPoints([]);
+      setHandoverPointId("");
+      setLoadingPoints(true);
       try {
         const result = await postService.listPublicHandoverPoints();
-        setDecisionPoints(result.handoverPoints.map((point) => ({ ...point, address: point.address ?? null })));
-        setHandoverPointId(result.handoverPoints[0]?.id ?? "");
+        const activePoints = result.handoverPoints
+          .filter((point) => point.isActive !== false)
+          .map((point) => ({ ...point, address: point.address ?? null }));
+        setDecisionPoints(activePoints);
+        setHandoverPointId(activePoints[0]?.id ?? "");
+        if (next === "VERIFY_FOR_MEETUP" && activePoints.length === 0) {
+          setMeetupLocationMode("custom");
+        }
       } catch (pointError) {
-        setError(getApiErrorMessage(pointError));
+        setModalError(getApiErrorMessage(pointError));
+      } finally {
+        setLoadingPoints(false);
       }
     }
   };
@@ -338,39 +479,126 @@ export default function ClaimDetailScreen() {
   const onDecisionTimeChange = (event: DateTimePickerEvent, selected?: Date) => {
     if (event.type === "dismissed") { setPickerMode(null); return; }
     if (!selected) return;
-    const base = intakeAt ?? new Date(Date.now() + 60 * 60 * 1000);
+    const isMeetup = decision === "VERIFY_FOR_MEETUP";
+    const currentValue = isMeetup ? meetupAt : intakeAt;
+    const setTarget = isMeetup ? setMeetupAt : setIntakeAt;
+    const base = currentValue ?? new Date(Date.now() + 60 * 60 * 1000);
     if (Platform.OS === "android" && pickerMode === "date") {
-      const combined = new Date(selected); combined.setHours(base.getHours(), base.getMinutes(), 0, 0); setIntakeAt(combined); setPickerMode("time"); return;
+      const combined = new Date(selected); combined.setHours(base.getHours(), base.getMinutes(), 0, 0); setTarget(combined); setPickerMode("time"); return;
     }
     if (Platform.OS === "android" && pickerMode === "time") {
-      const combined = new Date(base); combined.setHours(selected.getHours(), selected.getMinutes(), 0, 0); setIntakeAt(combined); setPickerMode(null); return;
+      const combined = new Date(base); combined.setHours(selected.getHours(), selected.getMinutes(), 0, 0); setTarget(combined); setPickerMode(null); return;
     }
-    setIntakeAt(selected);
+    setTarget(selected);
   };
 
+  const activeVerification = verification?.status === "CONVERSATION_OPEN" || verification?.status === "NEED_MORE_INFO";
+  const latestDecision = useMemo(
+    () => [...(verification?.history ?? [])].reverse().find((event) => finalActions.has(event.action)) ?? null,
+    [verification?.history],
+  );
+
   const submitDecision = async () => {
-    if (!claimId || !decision || decisionReason.trim().length < 3 || sending) return;
-    if (decision === "VERIFY_FOR_MEETUP" && !verification?.policy.readyForDecision) { setError("Cần hoàn tất số câu trả lời tối thiểu trước khi đề xuất gặp mặt."); return; }
-    if (decision === "ESCALATE_TO_CUSTODY" && (!handoverPointId || !intakeAt)) { setError("Chọn quầy tiếp nhận và thời gian bàn giao dự kiến."); return; }
+    if (!claimId || !verification || !decision || sending) return;
+    const trimmedReason = decisionReason.trim();
+    if (trimmedReason.length < 3) {
+      setModalError("Lý do / nhận xét cần ít nhất 3 ký tự.");
+      return;
+    }
+    if (decision === "VERIFY_FOR_MEETUP") {
+      if (!verification.policy.readyForDecision) {
+        setModalError("Cần hoàn tất số câu trả lời tối thiểu trước khi đề xuất gặp mặt.");
+        return;
+      }
+      const customLoc = meetupCustomLocation.trim();
+      if (!meetupAt || meetupAt.getTime() < Date.now() + 60_000) {
+        setModalError("Vui lòng chọn thời gian gặp mặt sau hiện tại ít nhất 1 phút.");
+        return;
+      }
+      if (meetupLocationMode === "point" ? !handoverPointId : customLoc.length < 3 || customLoc.length > 255) {
+        setModalError("Chọn một điểm bàn giao hoặc nhập địa điểm riêng (3–255 ký tự).");
+        return;
+      }
+
+      setSending(true);
+      setModalError(null);
+      setError(null);
+      try {
+        if (!verification.appointmentEligible || correctionMode) {
+          const fingerprint = JSON.stringify([decision, trimmedReason, activeVerification ? null : latestDecision?.id]);
+          if (decisionRetry.current?.fingerprint !== fingerprint) {
+            decisionRetry.current = { fingerprint, key: createRequestUuid() };
+          }
+          const result = await claimService.decideVerification(claimId, {
+            decision,
+            reason: trimmedReason,
+            correctsEventId: activeVerification ? undefined : latestDecision?.id,
+            idempotencyKey: decisionRetry.current.key,
+          });
+          decisionRetry.current = null;
+          setCorrectionMode(false);
+          setClaim(result.claim);
+          setVerification(result.verification);
+          if (result.message) setMessages((current) => sortMessages([...current, result.message!]));
+        }
+
+        const destination = meetupLocationMode === "point"
+          ? { handoverPointId }
+          : { customLocation: customLoc };
+        const apptFingerprint = JSON.stringify([claimId, meetupAt.toISOString(), destination]);
+        if (apptRetry.current?.fingerprint !== apptFingerprint) {
+          apptRetry.current = { fingerprint: apptFingerprint, key: createRequestUuid() };
+        }
+        const createdAppt = await appointmentService.create({
+          claimId,
+          proposedAt: meetupAt.toISOString(),
+          ...destination,
+          requestKey: apptRetry.current.key,
+        });
+        apptRetry.current = null;
+        setDecision(null);
+        setPickerMode(null);
+        setNotice("Đã gửi đề xuất gặp mặt và tạo lịch hẹn trả đồ.");
+        void claimService.listMessages(claimId).then((res) => setMessages((current) => sortMessages([...current, ...res.items]))).catch(() => undefined);
+        router.push(`/appointments/${createdAppt.id}` as never);
+      } catch (decisionError) {
+        setModalError(getApiErrorMessage(decisionError));
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
+    if (decision === "ESCALATE_TO_CUSTODY" && (!handoverPointId || !intakeAt)) {
+      setModalError("Chọn quầy tiếp nhận và thời gian bàn giao dự kiến.");
+      return;
+    }
     setSending(true);
+    setModalError(null);
     setError(null);
-    decisionRetry.current ??= createRequestUuid();
+    const fingerprint = JSON.stringify([decision, trimmedReason, handoverPointId, intakeAt?.toISOString() ?? "", activeVerification ? null : latestDecision?.id]);
+    if (decisionRetry.current?.fingerprint !== fingerprint) {
+      decisionRetry.current = { fingerprint, key: createRequestUuid() };
+    }
     try {
       const result = await claimService.decideVerification(claimId, {
         decision,
-        reason: decisionReason.trim(),
+        reason: trimmedReason,
         handoverPointId: decision === "ESCALATE_TO_CUSTODY" ? handoverPointId : undefined,
         requestedIntakeAt: decision === "ESCALATE_TO_CUSTODY" ? intakeAt?.toISOString() : undefined,
-        idempotencyKey: decisionRetry.current,
+        correctsEventId: activeVerification ? undefined : latestDecision?.id,
+        idempotencyKey: decisionRetry.current.key,
       });
       decisionRetry.current = null;
+      setCorrectionMode(false);
       setClaim(result.claim);
       setVerification(result.verification);
-      if (result.message) setMessages((current) => sortMessages([...current, result.message! ]));
+      if (result.message) setMessages((current) => sortMessages([...current, result.message!]));
       setDecision(null);
+      setPickerMode(null);
       setNotice("Quyết định xác minh đã được ghi nhận.");
     } catch (decisionError) {
-      setError(getApiErrorMessage(decisionError));
+      setModalError(getApiErrorMessage(decisionError));
     } finally {
       setSending(false);
     }
@@ -380,7 +608,39 @@ export default function ClaimDetailScreen() {
   if (!claim) return <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}><View style={styles.missing}><ErrorBanner message={error ?? "Không tìm thấy yêu cầu đối chiếu."} onRetry={() => void load()} /><Button title="Quay lại danh sách" variant="secondary" onPress={() => router.replace("/claims" as never)} /></View></SafeAreaView>;
 
   const item = claim.item;
-  const openAppointment = () => router.push(`/appointments?claimId=${encodeURIComponent(claim.id)}` as never);
+  const openAppointment = async () => {
+    try {
+      const list = await appointmentService.list({ claimId: claim.id, page: 1 });
+      const target = list.results.find((a) => ["PENDING", "ACCEPTED", "RESCHEDULED"].includes(a.status)) ?? list.results[0];
+      if (target) {
+        router.push(`/appointments/${target.id}` as never);
+        return;
+      }
+    } catch {
+      // Fallback to claim-filtered appointments list
+    }
+    router.push(`/appointments?claimId=${encodeURIComponent(claim.id)}` as never);
+  };
+  const custody = Boolean(verification?.roomEscalation);
+  const canCorrect = role === "FINDER" && Boolean(latestDecision) && !custody && (appointmentEligible || !activeVerification);
+  const showFinderActions = role === "FINDER" && (Boolean(activeVerification) || correctionMode) && !custody;
+  const selectedDecisionLabel = decisionLabel(latestDecision?.metadata?.decision);
+  const lastReason = metadataText(latestDecision?.metadata ?? null, "reason");
+  const outcome = custody
+    ? "Đã gửi yêu cầu chuyển sang custody"
+    : selectedDecisionLabel
+      ? `Người nhặt đã chọn: ${selectedDecisionLabel}`
+      : appointmentEligible
+        ? "Người nhặt đã đề xuất gặp mặt"
+        : verification?.status === "PENDING"
+          ? "Chờ người nhặt mở cuộc trao đổi"
+          : verification?.status === "REJECTED"
+            ? "Claim đã bị từ chối"
+            : "Cuộc trao đổi đã đóng";
+  const detailsActorId = custody ? verification?.roomEscalation?.escalatedBy : latestDecision?.actorId;
+  const detailsActorName = detailsActorId === claim.finderId ? claim.finder.fullName : detailsActorId === claim.claimantId ? claim.claimant.fullName : "Hệ thống";
+  const detailsTime = custody ? verification?.roomEscalation?.escalatedAt : latestDecision?.createdAt;
+  const detailsReason = custody ? verification?.roomEscalation?.reason : lastReason;
   const claimName = claim.claimantId === user?.id ? claim.finder.fullName : claim.claimant.fullName;
   const calleeId = claim.claimantId === user?.id ? claim.finderId : claim.claimantId;
 
@@ -414,7 +674,7 @@ export default function ClaimDetailScreen() {
           <View style={styles.itemStripCopy}><Text style={styles.itemStripTitle} numberOfLines={1}>{item?.title ?? claim.posts.found.title}</Text><Text style={styles.itemStripLocation} numberOfLines={1}>{item?.locationLabel ?? "Vị trí vật phẩm được giữ riêng tư"}</Text></View>
           <Pressable accessibilityRole="button" onPress={() => setPanel("item")} style={styles.itemMore}><MaterialCommunityIcons name="information-outline" size={20} color={colors.primary} /></Pressable>
         </View>
-        {appointmentEligible ? <Pressable accessibilityRole="button" onPress={openAppointment} style={styles.appointmentCta}><MaterialCommunityIcons name="calendar-plus" size={18} color={colors.primary} /><Text style={styles.appointmentCtaText}>Đủ điều kiện · Đề xuất lịch bàn giao</Text><MaterialCommunityIcons name="chevron-right" size={19} color={colors.primary} /></Pressable> : null}
+        {appointmentEligible && !custody ? <Pressable accessibilityRole="button" onPress={() => void openAppointment()} style={styles.appointmentCta}><MaterialCommunityIcons name="calendar-plus" size={18} color={colors.primary} /><Text style={styles.appointmentCtaText}>Đủ điều kiện · Lịch hẹn trả đồ</Text><MaterialCommunityIcons name="chevron-right" size={19} color={colors.primary} /></Pressable> : null}
         <ScrollView
           ref={messagesScroll}
           style={styles.messageList}
@@ -427,7 +687,7 @@ export default function ClaimDetailScreen() {
           scrollEventThrottle={100}
         >
           {hasOlder ? <Pressable accessibilityRole="button" disabled={loadingOlder} onPress={() => void loadOlder()} style={styles.olderButton}>{loadingOlder ? <ActivityIndicator size="small" color={colors.primary} /> : <MaterialCommunityIcons name="history" size={16} color={colors.primary} />}<Text style={styles.olderText}>Tải tin nhắn cũ hơn</Text></Pressable> : null}
-          {messages.length ? messages.map((message) => <PersonBubble key={message.id} message={message} own={message.sender.id === user?.id} onOpenImage={setImageToView} />) : <View style={styles.chatEmpty}><MaterialCommunityIcons name="lock-outline" size={25} color={colors.muted} /><Text style={styles.chatEmptyTitle}>Cuộc trao đổi riêng tư</Text><Text style={styles.chatEmptyText}>Chỉ hai bên trong yêu cầu này có thể xem tin nhắn và bằng chứng.</Text></View>}
+          {messages.length ? messages.map((message) => <PersonBubble key={message.id} message={message} own={message.sender.id === user?.id} onOpenImage={setImageToView} onOpenAppointment={appointmentEligible && !custody ? () => void openAppointment() : undefined} />) : <View style={styles.chatEmpty}><MaterialCommunityIcons name="lock-outline" size={25} color={colors.muted} /><Text style={styles.chatEmptyTitle}>Cuộc trao đổi riêng tư</Text><Text style={styles.chatEmptyText}>Chỉ hai bên trong yêu cầu này có thể xem tin nhắn và bằng chứng.</Text></View>}
         </ScrollView>
         <View style={styles.composer}>
           {canSend ? <>
@@ -443,28 +703,41 @@ export default function ClaimDetailScreen() {
 
       {panel === "verify" ? <ScrollView style={styles.flex} contentContainerStyle={styles.panelContent} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.primary} />} keyboardShouldPersistTaps="handled">
         <Card style={styles.verificationCard}>
-          <View style={styles.cardHeader}><View style={styles.cardHeaderIcon}><MaterialCommunityIcons name="shield-check-outline" size={20} color={colors.primary} /></View><View style={styles.claimCopy}><Text style={styles.cardTitle}>Xác minh quyền sở hữu</Text><Text style={styles.cardSubtitle}>{verification ? `Đã trả lời ${verification.policy.answeredCount}/${verification.policy.minimumAnswers} câu hỏi tối thiểu` : "Đang tải trạng thái xác minh"}</Text></View></View>
-          {verification ? <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.min(100, verification.policy.minimumAnswers ? (verification.policy.answeredCount / verification.policy.minimumAnswers) * 100 : 0)}%` }]} /></View> : <ActivityIndicator color={colors.primary} />}
-          {verification?.roomEscalation ? <View style={styles.infoBox}><MaterialCommunityIcons name="warehouse" size={18} color={colors.success} /><Text style={[styles.infoText, { color: colors.success }]}>Vật phẩm đã được chuyển sang quy trình tiếp nhận tại kho trường.</Text></View> : null}
+          <View style={styles.cardHeader}><View style={styles.cardHeaderIcon}><MaterialCommunityIcons name="shield-check-outline" size={20} color={colors.primary} /></View><View style={styles.claimCopy}><Text style={styles.cardTitle}>Xác minh quyền sở hữu</Text><Text style={styles.cardSubtitle}>{verification ? (verification.policy.photoContactEligible ? "Ảnh đã đạt điều kiện trao đổi" : `Đã trả lời ${verification.policy.answeredCount}/${verification.policy.minimumAnswers} câu hỏi tối thiểu`) : "Đang tải trạng thái xác minh"}</Text></View></View>
+          {verification ? <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.min(100, verification.policy.photoContactEligible ? 100 : verification.policy.minimumAnswers ? (verification.policy.answeredCount / verification.policy.minimumAnswers) * 100 : 0)}%` }]} /></View> : <ActivityIndicator color={colors.primary} />}
+          {custody ? <View style={styles.infoBox}><MaterialCommunityIcons name="warehouse" size={18} color={colors.success} /><Text style={[styles.infoText, { color: colors.success }]}>Đã gửi yêu cầu chuyển sang custody. Yêu cầu đang chờ Staff xử lý; hai bên vẫn có thể tiếp tục trao đổi.</Text></View> : null}
+          {!custody && !activeVerification && (!appointmentEligible || latestDecision) ? <Text style={styles.outcomeText}>{outcome}</Text> : null}
+          {role !== "FINDER" && appointmentEligible && !custody ? <Text style={styles.guideText}>Bạn hãy vào mục <Text style={styles.boldText}>Lịch hẹn</Text> bên dưới để xác minh và phản hồi lịch hẹn.</Text> : null}
+          {custody || latestDecision || appointmentEligible ? (
+            <View style={styles.verifyToolRow}>
+              {appointmentEligible && !custody ? <Button title="Lịch hẹn" onPress={() => void openAppointment()} style={styles.verifyToolBtn} /> : null}
+              {custody || latestDecision ? <Button title="Chi tiết xác minh" variant="secondary" onPress={() => setShowDetailsModal(true)} style={styles.verifyToolBtn} /> : null}
+              {canCorrect ? <Button title={correctionMode ? "Ẩn lựa chọn" : "Điều chỉnh quyết định"} variant="secondary" onPress={() => setCorrectionMode((c) => !c)} style={styles.verifyToolBtn} /> : null}
+            </View>
+          ) : null}
         </Card>
         {verification?.questions.map((question) => <Card key={question.id} style={styles.questionCard}>
           <View style={styles.questionTop}><MaterialCommunityIcons name="help-circle-outline" size={19} color={colors.primary} /><Text style={styles.questionType}>{question.privacyLevel === "HIGHLY_PRIVATE" ? "RIÊNG TƯ CAO" : "CÂU HỎI RIÊNG"}</Text></View>
           <Text style={styles.questionText}>{question.prompt}</Text>
           {question.answer ? <View style={styles.answerState}><MaterialCommunityIcons name="check-circle-outline" size={17} color={colors.success} /><Text style={styles.answerStateText}>{role === "FINDER" ? "Người nhận đã gửi câu trả lời." : "Đã gửi câu trả lời riêng."}</Text></View> : role === "FINDER" ? <Text style={styles.waitingText}>Đang chờ người nhận trả lời.</Text> : activeQuestion?.id === question.id ? <View style={styles.answerForm}><Input label="Câu trả lời riêng" value={answer} onChangeText={setAnswer} maxLength={500} placeholder="Nhập câu trả lời…" /><Button title="Gửi câu trả lời" onPress={() => void submitAnswer()} loading={sending} disabled={!answer.trim()} /></View> : null}
         </Card>)}
-        {role === "FINDER" && verification && !verification.roomEscalation && (verification.status === "CONVERSATION_OPEN" || verification.status === "NEED_MORE_INFO") ? <Card style={styles.verificationCard}>
+        {role === "FINDER" && verification && !custody && activeVerification ? <Card style={styles.verificationCard}>
           <Text style={styles.cardTitle}>Câu hỏi theo mẫu</Text><Text style={styles.cardSubtitle}>{templates ? `${templates.category} · tối thiểu ${templates.template.minimumAnswers} câu trả lời` : "Không tải được bộ câu hỏi mẫu."}</Text>
           {selectedPromptKey ? <View style={styles.answerForm}><Text style={styles.questionText}>{selectedPrompt}</Text><Button title="Gửi câu hỏi" onPress={() => void sendQuestion()} loading={sending} /><Button title="Chọn câu khác" variant="ghost" onPress={() => { setSelectedPromptKey(null); setSelectedPrompt(""); }} /></View> : <View style={styles.promptList}>{templates?.template.prompts.map((prompt) => <Pressable key={prompt.key} accessibilityRole="button" onPress={() => { setSelectedPromptKey(prompt.key); setSelectedPrompt(prompt.prompt); }} style={styles.promptButton}><MaterialCommunityIcons name="plus-circle-outline" size={18} color={colors.primary} /><Text style={styles.promptText}>{prompt.prompt}</Text></Pressable>)}{templates?.template.customFollowUpAllowed ? <Pressable accessibilityRole="button" onPress={() => { setSelectedPromptKey("custom-follow-up"); setSelectedPrompt(""); }} style={styles.promptButton}><MaterialCommunityIcons name="pencil-outline" size={18} color={colors.primary} /><Text style={styles.promptText}>Tạo câu hỏi bổ sung</Text></Pressable> : null}</View>}
           {selectedPromptKey === "custom-follow-up" ? <View style={styles.answerForm}><Input label="Câu hỏi bổ sung (10–500 ký tự)" value={selectedPrompt} onChangeText={setSelectedPrompt} multiline maxLength={500} /><Button title="Gửi câu hỏi" onPress={() => void sendQuestion()} loading={sending} disabled={selectedPrompt.trim().length < 10} /></View> : null}
           {verification.policy.matchedCount !== undefined ? <Text style={styles.cardSubtitle}>Câu trả lời khớp: {verification.policy.matchedCount}/{verification.policy.answeredCount}</Text> : null}
         </Card> : null}
-        {role === "FINDER" && verification && !verification.roomEscalation && (verification.status === "CONVERSATION_OPEN" || verification.status === "NEED_MORE_INFO") ? <Card style={styles.decisionCard}>
+        {showFinderActions && verification ? <Card style={styles.decisionCard}>
           <Text style={styles.cardTitle}>Quyết định của người nhặt</Text><Text style={styles.cardSubtitle}>Chọn bước tiếp theo dựa trên câu trả lời và bằng chứng đã trao đổi.</Text>
-          {decisions.map((option) => <Pressable key={option.action} accessibilityRole="button" accessibilityState={{ disabled: option.action === "VERIFY_FOR_MEETUP" && !verification.policy.readyForDecision }} disabled={option.action === "VERIFY_FOR_MEETUP" && !verification.policy.readyForDecision} onPress={() => void openDecision(option.action)} style={[styles.decisionOption, option.action === "VERIFY_FOR_MEETUP" && !verification.policy.readyForDecision && styles.disabledOption]}><View style={styles.decisionIcon}><MaterialCommunityIcons name={option.icon} size={19} color={option.action === "DECLINE" ? colors.danger : colors.primary} /></View><Text style={[styles.decisionText, option.action === "DECLINE" && { color: colors.danger }]}>{option.label}</Text><MaterialCommunityIcons name="chevron-right" size={19} color={colors.muted} /></Pressable>)}
+          {decisions.map((option) => {
+            const optionDisabled =
+              (option.action === "VERIFY_FOR_MEETUP" && !verification.policy.readyForDecision) ||
+              (option.action === "ESCALATE_TO_CUSTODY" && correctionMode && verification.status !== "ACCEPTED");
+            return <Pressable key={option.action} accessibilityRole="button" accessibilityState={{ disabled: optionDisabled }} disabled={optionDisabled} onPress={() => void openDecision(option.action)} style={[styles.decisionOption, optionDisabled && styles.disabledOption]}><View style={styles.decisionIcon}><MaterialCommunityIcons name={option.icon} size={19} color={option.action === "DECLINE" ? colors.danger : colors.primary} /></View><Text style={[styles.decisionText, option.action === "DECLINE" && { color: colors.danger }]}>{option.label}</Text><MaterialCommunityIcons name="chevron-right" size={19} color={colors.muted} /></Pressable>;
+          })}
           {!verification.policy.readyForDecision ? <Text style={styles.waitingText}>Để đề xuất gặp mặt, cần đủ câu trả lời tối thiểu hoặc điều kiện xác minh ảnh.</Text> : null}
         </Card> : null}
-        {role === "CLAIMANT" && verification && !activeQuestion ? <Card style={styles.infoBox}><MaterialCommunityIcons name="clock-outline" size={18} color={colors.warning} /><Text style={styles.infoText}>Đang chờ người nhặt gửi câu hỏi hoặc ra quyết định xác minh.</Text></Card> : null}
-        {appointmentEligible ? <Button title="Đề xuất lịch gặp tại khuôn viên trường" onPress={openAppointment} /> : null}
+        {role === "CLAIMANT" && verification && !activeQuestion && !appointmentEligible ? <Card style={styles.infoBox}><MaterialCommunityIcons name="clock-outline" size={18} color={colors.warning} /><Text style={styles.infoText}>Đang chờ người nhặt gửi câu hỏi hoặc ra quyết định xác minh.</Text></Card> : null}
       </ScrollView> : null}
 
       {panel === "item" ? <ScrollView style={styles.flex} contentContainerStyle={styles.panelContent} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.primary} />}>
@@ -492,20 +765,182 @@ export default function ClaimDetailScreen() {
         </Card>
       </ScrollView> : null}
 
-      <Modal visible={Boolean(decision)} transparent animationType="fade" onRequestClose={() => setDecision(null)}>
-        <View style={styles.modalBackdrop}><Card style={styles.decisionModal}>
-          <View style={styles.modalTitleRow}><Text style={styles.cardTitle}>{decisions.find((item) => item.action === decision)?.label}</Text><Pressable accessibilityRole="button" accessibilityLabel="Đóng" onPress={() => setDecision(null)} style={styles.modalClose}><MaterialCommunityIcons name="close" size={20} color={colors.muted} /></Pressable></View>
-          <Text style={styles.cardSubtitle}>Quyết định sẽ được ghi vào lịch sử xác minh và gửi thông báo cho bên còn lại.</Text>
-          <Input label="Lý do" value={decisionReason} onChangeText={setDecisionReason} multiline maxLength={1000} placeholder="Nhập lý do để bên kia hiểu quyết định…" />
-          {decision === "ESCALATE_TO_CUSTODY" ? <>
-            <Text style={styles.fieldLabel}>Quầy tiếp nhận</Text>
-            <ScrollView style={styles.pointList} nestedScrollEnabled>{decisionPoints.map((point) => <Pressable key={point.id} accessibilityRole="radio" accessibilityState={{ selected: handoverPointId === point.id }} onPress={() => setHandoverPointId(point.id)} style={[styles.pointOption, handoverPointId === point.id && styles.pointOptionSelected]}><MaterialCommunityIcons name={handoverPointId === point.id ? "radiobox-marked" : "radiobox-blank"} size={18} color={handoverPointId === point.id ? colors.primary : colors.muted} /><View style={styles.claimCopy}><Text style={styles.pointName}>{point.name}</Text><Text style={styles.cardSubtitle}>{point.address}</Text></View></Pressable>)}</ScrollView>
-            <Pressable accessibilityRole="button" onPress={() => setPickerMode(Platform.OS === "ios" ? "datetime" : "date")} style={styles.dateButton}><MaterialCommunityIcons name="calendar-clock-outline" size={18} color={colors.primary} /><Text style={styles.dateButtonText}>{intakeAt ? new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" }).format(intakeAt) : "Chọn thời gian bàn giao"}</Text></Pressable>
-            {pickerMode ? <View style={styles.pickerPanel}><DateTimePicker value={intakeAt ?? defaultIntakeDate} mode={Platform.OS === "ios" ? "datetime" : pickerMode === "time" ? "time" : "date"} minimumDate={new Date()} display={Platform.OS === "ios" ? "spinner" : "default"} onChange={onDecisionTimeChange} />{Platform.OS === "ios" ? <Button title="Xong" variant="secondary" onPress={() => setPickerMode(null)} /> : null}</View> : null}
-          </> : null}
-          {error ? <ErrorBanner message={error} /> : null}
-          <View style={styles.modalActions}><Button title="Hủy" variant="secondary" onPress={() => setDecision(null)} disabled={sending} style={styles.modalButton} /><Button title="Xác nhận" onPress={() => void submitDecision()} loading={sending} disabled={decisionReason.trim().length < 3 || (decision === "ESCALATE_TO_CUSTODY" && (!handoverPointId || !intakeAt))} style={styles.modalButton} /></View>
-        </Card></View>
+      <Modal visible={Boolean(decision)} transparent animationType="fade" onRequestClose={() => { if (!sending) setDecision(null); }}>
+        <View style={styles.modalBackdrop}>
+          <Card style={styles.decisionModal}>
+            <View style={styles.modalTitleRow}>
+              <Text style={[styles.cardTitle, styles.flex]}>{decisions.find((item) => item.action === decision)?.title}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Đóng" disabled={sending} onPress={() => setDecision(null)} style={styles.modalClose}>
+                <MaterialCommunityIcons name="close" size={20} color={colors.muted} />
+              </Pressable>
+            </View>
+            <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent} keyboardShouldPersistTaps="handled">
+              {decision === "VERIFY_FOR_MEETUP" ? (
+                <>
+                  <Text style={styles.cardSubtitle}>
+                    {verification?.policy.photoContactEligible
+                      ? `Chọn thời gian và địa điểm gặp trực tiếp để đối chiếu vật phẩm "${claim.posts.found.title}".`
+                      : `Chốt đồng ý gặp mặt, chọn thời gian và địa điểm bàn giao trực tiếp cho "${claim.posts.found.title}".`}
+                  </Text>
+                  <View style={styles.meetupHintBox}>
+                    <MaterialCommunityIcons name="calendar-check-outline" size={17} color={colors.primary} />
+                    <Text style={styles.meetupHintText}>
+                      Lịch hẹn và thông báo xác nhận sẽ được gửi ngay cho đối phương để đối chiếu và lập biên bản bàn giao.
+                    </Text>
+                  </View>
+                  <Text style={styles.fieldLabel}>Hình thức địa điểm gặp mặt *</Text>
+                  <View style={styles.modeRow}>
+                    <Pressable
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: meetupLocationMode === "point" }}
+                      disabled={sending}
+                      onPress={() => setMeetupLocationMode("point")}
+                      style={[styles.modeChip, meetupLocationMode === "point" && styles.modeChipActive]}
+                    >
+                      <Text style={[styles.modeChipText, meetupLocationMode === "point" && styles.modeChipTextActive]}>Điểm bàn giao</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: meetupLocationMode === "custom" }}
+                      disabled={sending}
+                      onPress={() => setMeetupLocationMode("custom")}
+                      style={[styles.modeChip, meetupLocationMode === "custom" && styles.modeChipActive]}
+                    >
+                      <Text style={[styles.modeChipText, meetupLocationMode === "custom" && styles.modeChipTextActive]}>Địa điểm riêng</Text>
+                    </Pressable>
+                  </View>
+
+                  {meetupLocationMode === "point" ? (
+                    <>
+                      <Text style={styles.fieldLabel}>Điểm hẹn *</Text>
+                      {loadingPoints ? (
+                        <ActivityIndicator color={colors.primary} />
+                      ) : decisionPoints.length > 0 ? (
+                        <View style={styles.pointListInline}>
+                          {decisionPoints.map((point) => (
+                            <Pressable
+                              key={point.id}
+                              accessibilityRole="radio"
+                              accessibilityState={{ selected: handoverPointId === point.id }}
+                              disabled={sending}
+                              onPress={() => setHandoverPointId(point.id)}
+                              style={[styles.pointOption, handoverPointId === point.id && styles.pointOptionSelected]}
+                            >
+                              <MaterialCommunityIcons
+                                name={handoverPointId === point.id ? "radiobox-marked" : "radiobox-blank"}
+                                size={18}
+                                color={handoverPointId === point.id ? colors.primary : colors.muted}
+                              />
+                              <View style={styles.claimCopy}>
+                                <Text style={styles.pointName}>{point.name}</Text>
+                                {point.address ? <Text style={styles.cardSubtitle}>{point.address}</Text> : null}
+                              </View>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : (
+                        <Text style={styles.waitingText}>Hiện chưa có điểm bàn giao nào đang hoạt động. Bạn có thể chuyển sang Địa điểm riêng.</Text>
+                      )}
+                    </>
+                  ) : (
+                    <Input
+                      label="Địa điểm hẹn riêng *"
+                      value={meetupCustomLocation}
+                      onChangeText={setMeetupCustomLocation}
+                      maxLength={255}
+                      editable={!sending}
+                      placeholder="Ví dụ: Sảnh tòa nhà Alpha, cổng chính…"
+                    />
+                  )}
+
+                  <Text style={styles.fieldLabel}>Thời gian hẹn *</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={sending}
+                    onPress={() => setPickerMode(Platform.OS === "ios" ? "datetime" : "date")}
+                    style={styles.dateButton}
+                  >
+                    <MaterialCommunityIcons name="calendar-clock-outline" size={18} color={colors.primary} />
+                    <Text style={styles.dateButtonText}>
+                      {meetupAt ? new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" }).format(meetupAt) : "Chọn ngày và giờ gặp mặt"}
+                    </Text>
+                  </Pressable>
+                  {pickerMode ? (
+                    <View style={styles.pickerPanel}>
+                      <DateTimePicker
+                        value={meetupAt ?? defaultIntakeDate}
+                        mode={Platform.OS === "ios" ? "datetime" : pickerMode === "time" ? "time" : "date"}
+                        minimumDate={new Date()}
+                        display={Platform.OS === "ios" ? "spinner" : "default"}
+                        onChange={onDecisionTimeChange}
+                      />
+                      {Platform.OS === "ios" ? <Button title="Xong" variant="secondary" onPress={() => setPickerMode(null)} /> : null}
+                    </View>
+                  ) : null}
+
+                  <Input
+                    label="Lý do / nhận xét *"
+                    value={decisionReason}
+                    onChangeText={setDecisionReason}
+                    multiline
+                    maxLength={1000}
+                    editable={!sending}
+                    placeholder="Ví dụ: Các đặc điểm mô tả trùng khớp, hẹn gặp để đối chiếu và bàn giao…"
+                  />
+                </>
+              ) : (
+                <>
+                  <Text style={styles.cardSubtitle}>Quyết định sẽ được ghi vào lịch sử xác minh và gửi thông báo cho bên còn lại.</Text>
+                  <Input label="Lý do" value={decisionReason} onChangeText={setDecisionReason} multiline maxLength={1000} editable={!sending} placeholder="Nhập lý do để bên kia hiểu quyết định…" />
+                  {decision === "ESCALATE_TO_CUSTODY" ? <>
+                    <Text style={styles.fieldLabel}>Quầy tiếp nhận</Text>
+                    {loadingPoints ? <ActivityIndicator color={colors.primary} /> : <View style={styles.pointListInline}>{decisionPoints.map((point) => <Pressable key={point.id} accessibilityRole="radio" accessibilityState={{ selected: handoverPointId === point.id }} onPress={() => setHandoverPointId(point.id)} style={[styles.pointOption, handoverPointId === point.id && styles.pointOptionSelected]}><MaterialCommunityIcons name={handoverPointId === point.id ? "radiobox-marked" : "radiobox-blank"} size={18} color={handoverPointId === point.id ? colors.primary : colors.muted} /><View style={styles.claimCopy}><Text style={styles.pointName}>{point.name}</Text><Text style={styles.cardSubtitle}>{point.address}</Text></View></Pressable>)}</View>}
+                    <Pressable accessibilityRole="button" onPress={() => setPickerMode(Platform.OS === "ios" ? "datetime" : "date")} style={styles.dateButton}><MaterialCommunityIcons name="calendar-clock-outline" size={18} color={colors.primary} /><Text style={styles.dateButtonText}>{intakeAt ? new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" }).format(intakeAt) : "Chọn thời gian bàn giao"}</Text></Pressable>
+                    {pickerMode ? <View style={styles.pickerPanel}><DateTimePicker value={intakeAt ?? defaultIntakeDate} mode={Platform.OS === "ios" ? "datetime" : pickerMode === "time" ? "time" : "date"} minimumDate={new Date()} display={Platform.OS === "ios" ? "spinner" : "default"} onChange={onDecisionTimeChange} />{Platform.OS === "ios" ? <Button title="Xong" variant="secondary" onPress={() => setPickerMode(null)} /> : null}</View> : null}
+                  </> : null}
+                </>
+              )}
+              {modalError ? <ErrorBanner message={modalError} /> : null}
+            </ScrollView>
+            <View style={styles.modalActions}>
+              <Button title="Hủy" variant="secondary" onPress={() => setDecision(null)} disabled={sending} style={styles.modalButton} />
+              <Button
+                title={decision === "VERIFY_FOR_MEETUP" ? "Xác nhận & Gửi lịch" : "Xác nhận"}
+                onPress={() => void submitDecision()}
+                loading={sending}
+                disabled={
+                  decisionReason.trim().length < 3 ||
+                  (decision === "ESCALATE_TO_CUSTODY" && (!handoverPointId || !intakeAt)) ||
+                  (decision === "VERIFY_FOR_MEETUP" && (
+                    !meetupAt ||
+                    (meetupLocationMode === "point" ? !handoverPointId : meetupCustomLocation.trim().length < 3)
+                  ))
+                }
+                style={styles.modalButton}
+              />
+            </View>
+          </Card>
+        </View>
+      </Modal>
+      <Modal visible={showDetailsModal} transparent animationType="fade" onRequestClose={() => setShowDetailsModal(false)}>
+        <View style={styles.modalBackdrop}>
+          <Card style={styles.decisionModal}>
+            <View style={styles.modalTitleRow}>
+              <Text style={[styles.cardTitle, styles.flex]}>Chi tiết xác minh</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Đóng" onPress={() => setShowDetailsModal(false)} style={styles.modalClose}>
+                <MaterialCommunityIcons name="close" size={20} color={colors.muted} />
+              </Pressable>
+            </View>
+            <Text style={styles.outcomeText}>{outcome}</Text>
+            {custody ? <Text style={styles.cardSubtitle}>Yêu cầu đang chờ Staff xử lý. Claim vẫn giữ nguyên trạng thái; hai bên vẫn có thể tiếp tục trao đổi.</Text> : null}
+            <View style={styles.detailsList}>
+              {detailsActorId ? <View style={styles.detailRow}><Text style={styles.detailLabel}>Quyết định bởi</Text><Text style={styles.detailValue}>{detailsActorName}</Text></View> : null}
+              {detailsTime ? <View style={styles.detailRow}><Text style={styles.detailLabel}>Thời gian</Text><Text style={styles.detailValue}>{new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" }).format(new Date(detailsTime))}</Text></View> : null}
+              {detailsReason ? <View style={styles.detailReasonBlock}><Text style={styles.detailLabel}>Lý do</Text><Text style={styles.detailReasonText}>{detailsReason}</Text></View> : null}
+            </View>
+            <Button title="Đóng" variant="secondary" onPress={() => setShowDetailsModal(false)} />
+          </Card>
+        </View>
       </Modal>
       <Modal visible={Boolean(imageToView)} transparent animationType="fade" onRequestClose={() => setImageToView(null)}>
         <View style={styles.imageModal}><Pressable accessibilityRole="button" accessibilityLabel="Đóng ảnh" onPress={() => setImageToView(null)} style={styles.imageClose}><MaterialCommunityIcons name="close" size={24} color={colors.surface} /></Pressable>{imageToView ? <SecureImage url={imageToView} style={styles.fullImage} resizeMode="contain" accessibilityLabel="Ảnh riêng tư" /> : null}</View>
@@ -529,7 +964,12 @@ const styles = StyleSheet.create({
   itemStrip: { marginHorizontal: spacing.md, marginTop: spacing.xs, padding: spacing.sm, flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radii.control }, itemGlyph: { width: 38, height: 38, alignItems: "center", justifyContent: "center", backgroundColor: colors.primarySoft, borderRadius: 12 }, itemStripCopy: { flex: 1, gap: 2 }, itemStripTitle: { color: colors.ink, fontSize: 12, fontWeight: "800" }, itemStripLocation: { color: colors.muted, fontSize: 11 }, itemMore: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
   appointmentCta: { minHeight: 44, marginHorizontal: spacing.md, marginTop: spacing.sm, paddingHorizontal: spacing.md, flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: colors.primarySoft, borderRadius: radii.control }, appointmentCtaText: { color: colors.primaryDark, flex: 1, fontSize: 12, fontWeight: "800" },
   messageList: { flex: 1 }, messageContent: { flexGrow: 1, justifyContent: "flex-end", paddingHorizontal: spacing.md, paddingVertical: spacing.md, gap: spacing.sm }, messageRow: { flexDirection: "row", justifyContent: "flex-start" }, messageRowOwn: { justifyContent: "flex-end" }, messageBubble: { maxWidth: "86%", minWidth: 100, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: 16, gap: 4 }, messageOwn: { backgroundColor: colors.primary, borderBottomRightRadius: 5 }, messageOther: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderBottomLeftRadius: 5 }, senderName: { color: colors.primary, fontSize: 11, fontWeight: "800" }, messageText: { color: colors.ink, fontSize: 14, lineHeight: 20 }, messageTextOwn: { color: colors.surface }, messageMeta: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: spacing.xs }, messageTime: { color: colors.muted, fontSize: 10 }, messageTimeOwn: { color: "#D9EAF9" }, pendingText: { color: "#D9EAF9", fontSize: 10 }, chatImage: { width: 220, height: 180, borderRadius: radii.control, backgroundColor: colors.surfaceMuted },
-  systemMessage: { alignSelf: "center", maxWidth: "94%", paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: "row", alignItems: "center", gap: spacing.xs, borderRadius: radii.pill, backgroundColor: colors.warningSoft }, systemText: { color: colors.warning, fontSize: 11, fontWeight: "700", flexShrink: 1 }, systemTime: { color: colors.warning, fontSize: 9 },
+  systemMessage: { alignSelf: "center", maxWidth: "94%", paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radii.card, backgroundColor: colors.warningSoft, gap: spacing.xs }, systemHeader: { flexDirection: "row", alignItems: "center", gap: spacing.xs }, systemText: { color: colors.warning, fontSize: 12, lineHeight: 17, fontWeight: "700", flexShrink: 1 }, systemTime: { color: colors.warning, fontSize: 9 },
+  systemGuideRow: { gap: spacing.xs, paddingTop: 4, borderTopWidth: 1, borderTopColor: "#F3DFB4" }, systemGuideText: { color: colors.ink, fontSize: 11, lineHeight: 16 }, systemGuideButton: { alignSelf: "flex-start", paddingHorizontal: 10, paddingVertical: 5, borderRadius: radii.control, backgroundColor: colors.primary }, systemGuideButtonText: { color: colors.surface, fontSize: 11, fontWeight: "800" },
+  outcomeText: { color: colors.ink, fontSize: 13, fontWeight: "800" }, guideText: { color: colors.ink, fontSize: 12, lineHeight: 18 }, boldText: { fontWeight: "900" }, verifyToolRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }, verifyToolBtn: { flexGrow: 1, minHeight: 42 },
+  modalScroll: { maxHeight: 440 }, modalScrollContent: { gap: spacing.md }, meetupHintBox: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm, padding: spacing.sm, borderRadius: radii.control, backgroundColor: colors.primarySoft }, meetupHintText: { flex: 1, color: colors.primaryDark, fontSize: 12, lineHeight: 17 },
+  modeRow: { flexDirection: "row", gap: spacing.sm }, modeChip: { flex: 1, minHeight: 42, alignItems: "center", justifyContent: "center", borderRadius: radii.control, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, modeChipActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft }, modeChipText: { color: colors.muted, fontSize: 12, fontWeight: "800" }, modeChipTextActive: { color: colors.primaryDark }, pointListInline: { gap: spacing.xs },
+  detailsList: { gap: spacing.xs }, detailReasonBlock: { gap: 4, paddingTop: spacing.xs }, detailReasonText: { color: colors.ink, fontSize: 13, lineHeight: 19 },
   olderButton: { minHeight: 40, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.md, borderRadius: radii.pill, backgroundColor: colors.primarySoft }, olderText: { color: colors.primaryDark, fontSize: 12, fontWeight: "700" },
   chatEmpty: { flex: 1, minHeight: 150, alignItems: "center", justifyContent: "center", gap: spacing.sm }, chatEmptyTitle: { color: colors.ink, fontSize: 15, fontWeight: "800" }, chatEmptyText: { maxWidth: 270, color: colors.muted, fontSize: 12, lineHeight: 18, textAlign: "center" },
   composer: { paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface }, messageInput: { minHeight: 48, maxHeight: 112 }, composerActions: { flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: spacing.xs }, attachButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: radii.control, backgroundColor: colors.primarySoft }, sendButton: { flex: 1 }, closedNote: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm }, closedText: { flex: 1, color: colors.muted, fontSize: 12, lineHeight: 17 },

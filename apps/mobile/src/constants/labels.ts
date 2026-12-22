@@ -31,3 +31,11 @@ export const custodyRequestStatusLabels = {
 } as const;
 
 export const warehouseStaffLabel = "nhân viên kho";
+
+export const minutesStatusLabels = {
+  DRAFT: "Bản nháp biên bản",
+  PENDING_OWNER: "Chờ người mất ký xác nhận",
+  CONFIRMED: "Đã xác nhận 2 phía",
+  DISPUTED: "Cần đối soát lại",
+  CANCELLED: "Đã hủy",
+} as const;
