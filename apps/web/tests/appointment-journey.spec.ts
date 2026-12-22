@@ -46,7 +46,7 @@ test("Owner acknowledgement and disagreement controls remain distinct",async({pa
 });
 test("cancel requires a reason and no-show uses the correct participant action",async({page})=>{
   await prepare(page);let saved:Record<string,unknown>|null=null;await page.route(`**/api/appointments/${id}/actions`,route=>{saved=route.request().postDataJSON();return route.fulfill({json:appointment({status:"CANCELLED",noShowUserId:owner})});});
-  await page.goto(`/appointments/${id}`);await page.getByRole("button",{name:"Hủy lịch",exact:true}).click();await expect(page.getByRole("alert")).toContainText("Nhập lý do hủy");expect(saved).toBeNull();
+  await page.goto(`/appointments/${id}`);await page.getByRole("button",{name:"Hủy cuộc hẹn",exact:true}).click();const cancelDialog=page.getByRole("dialog",{name:"Hủy cuộc hẹn trả đồ"});await cancelDialog.getByRole("button",{name:"Xác nhận hủy cuộc hẹn",exact:true}).click();await expect(cancelDialog.getByRole("alert")).toContainText("Nhập lý do hủy");expect(saved).toBeNull();await page.keyboard.press("Escape");
   await page.getByRole("button",{name:"Báo bên còn lại không đến"}).click();await expect(page.getByText("Đây là ghi nhận một phía",{exact:false})).toBeVisible();expect(saved).toMatchObject({action:"NO_SHOW"});
 });
 for(const viewport of [{width:1440,height:900},{width:390,height:844}])test(`appointment and complete journey fit ${viewport.width}px`,async({page},info)=>{

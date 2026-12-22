@@ -37,15 +37,15 @@ export interface HandoverReceiptModalProps {
 }
 
 function extractCity(addressOrName?: string | null): string {
-  if (!addressOrName) return "Hà Nội";
+  if (!addressOrName) return "Đà Nẵng";
   if (/đà nẵng/i.test(addressOrName)) return "Đà Nẵng";
   if (/hồ chí minh|tp\.?hcm|quận 9|thủ đức/i.test(addressOrName)) return "TP. Hồ Chí Minh";
   if (/quy nhơn/i.test(addressOrName)) return "Quy Nhơn";
   if (/cần thơ/i.test(addressOrName)) return "Cần Thơ";
-  return "Hà Nội";
+  return "Đà Nẵng";
 }
 
-function formatAdministrativeDate(dateInput?: string | Date | null, location = "Hà Nội") {
+function formatAdministrativeDate(dateInput?: string | Date | null, location = "Đà Nẵng") {
   const d = dateInput ? new Date(dateInput) : new Date();
   if (Number.isNaN(d.getTime())) {
     return `${location}, ngày ... tháng ... năm ...`;
@@ -292,7 +292,7 @@ export function HandoverReceiptModal({
               <div className="receipt-signature-role">CÁN BỘ BÀN GIAO</div>
               <div className="receipt-signature-guide">(Ký và ghi rõ họ tên)</div>
               <div className="receipt-signature-space" />
-              <div className="receipt-signature-name">{staff.fullName}</div>
+              <div className="receipt-signature-name">Phòng CTSV FPTU DN</div>
             </div>
           </div>
         </div>

@@ -8,7 +8,7 @@ const app = express();
 const authenticated = async (_request, _response, next) => next();
 const uploaded = async (request, response) => response.json({ bytes: request.file?.size });
 app.use("/posts", createPostRoutes({
-  auth: { requireAuth: authenticated, optionalAuth: authenticated },
+  auth: { requireAuth: authenticated, optionalAuth: authenticated, requireAnyRole: () => authenticated },
   postController: { uploadMedia: uploaded, analyzeImage: uploaded }
 }));
 app.use(errorHandler);

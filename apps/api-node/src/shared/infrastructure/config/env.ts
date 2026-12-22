@@ -71,6 +71,7 @@ export const env = {
     sslCaPath: process.env.DB_SSL_CA_PATH?.trim()
   },
   jwtAccessSecret: required("JWT_ACCESS_SECRET"),
+  piiEncryptionKey: process.env.PII_ENCRYPTION_KEY?.trim() || required("JWT_ACCESS_SECRET"),
   jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN?.trim() ?? "15m",
   refreshTokenDays: number("REFRESH_TOKEN_DAYS", 30),
   bcryptSaltRounds: number("BCRYPT_SALT_ROUNDS", 12),
@@ -106,6 +107,16 @@ export const env = {
     apiKey: process.env.GEMINI_API_KEY?.trim() || null,
     model: process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite",
     timeoutMs: number("GEMINI_TIMEOUT_MS", 30_000)
+  },
+  imageModeration: {
+    enabled: bool("IMAGE_MODERATION_ENABLED", Boolean(process.env.DEEPSEEK_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim())),
+    timeoutMs: boundedNumber("IMAGE_MODERATION_TIMEOUT_MS", 60_000, 1_000, 120_000)
+  },
+  deepseek: {
+    apiKey: process.env.DEEPSEEK_API_KEY?.trim() || null,
+    baseUrl: process.env.DEEPSEEK_BASE_URL?.trim() || "https://api.vilao.ai/v1",
+    model: process.env.DEEPSEEK_MODEL?.trim() || "spd/deepseek-v4-flash-vision-exp",
+    timeoutMs: boundedNumber("DEEPSEEK_TIMEOUT_MS", 120_000, 1_000, 300_000)
   },
   lostIllustration: {
     cfToken: process.env.CLOUDFLARE_API_TOKEN?.trim() || null,

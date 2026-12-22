@@ -80,3 +80,13 @@ test("temporary and failed DNS lookups return 503 without disclosing the hostnam
   assert.equal(JSON.stringify(log.mock.calls.map(call => call.arguments)).includes("private-db-host"), false);
   assert.equal((log.mock.calls[0].arguments[1] as { syscall: string }).syscall, "getaddrinfo");
 });
+
+test("AppError with explicit errorCode serializes machine-readable code alongside message", () => {
+  const quota = responseFor(new AppError("rate_limited", "Gemini hết lượt", undefined, "GEMINI_QUOTA_EXCEEDED"));
+  assert.equal(quota.status, 429);
+  assert.deepEqual(quota.body, { code: "GEMINI_QUOTA_EXCEEDED", message: "Gemini hết lượt" });
+
+  const banned = responseFor(new AppError("forbidden", "Tài khoản bị khóa", undefined, "ACCOUNT_BANNED"));
+  assert.equal(banned.status, 403);
+  assert.deepEqual(banned.body, { code: "ACCOUNT_BANNED", message: "Tài khoản bị khóa" });
+});

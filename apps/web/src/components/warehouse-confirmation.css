@@ -1,0 +1,23 @@
+.warehouse-confirmation {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  margin: 12px 0;
+  border: 1.5px solid #b8cbe0;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #243b53;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.6;
+  cursor: pointer;
+}
+.warehouse-confirmation input[type="checkbox"] { flex: 0 0 18px; width: 18px; height: 18px; min-height: 18px; margin: 0; padding: 0; align-self: center; accent-color: #2563eb; cursor: pointer; }
+.warehouse-confirmation > span { flex: 1; min-width: 0; margin: 0; padding: 0; line-height: 1.5; }
+.warehouse-confirmation:has(input:checked) { border-color: #3b82f6; background: #eff6ff; color: #1e3a8a; }
+.warehouse-confirmation:focus-within { outline: 2px solid #2563eb; outline-offset: 3px; }
+.warehouse-confirmation:has(input[aria-invalid="true"]) { border-color: #dc2626; background: #fff5f5; }
+.warehouse-confirmation:has(input:disabled) { opacity: .65; cursor: not-allowed; }

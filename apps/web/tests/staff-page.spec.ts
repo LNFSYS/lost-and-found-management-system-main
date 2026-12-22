@@ -185,6 +185,9 @@ for (const width of [1440, 390]) {
     await expect(dialog.getByRole("button", { name: "Hủy", exact: true })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(close).toBeFocused();
+    await dialog.getByRole("button", { name: "Mở trợ lý AI kho", exact: true }).click();
+    await expect(dialog.getByLabel("Tin nhắn cho trợ lý AI")).toBeVisible();
+    await dialog.getByRole("button", { name: "Thu nhỏ trợ lý AI" }).click();
     expect(await trigger.evaluate(element => Boolean(element.closest("[inert]")))).toBe(true);
     await dialog.getByLabel("Tên vật phẩm").fill("Draft kept after preview");
     await dialog.getByLabel("Ảnh tình trạng tiếp nhận", { exact: true }).setInputFiles(intakePhoto);
@@ -446,6 +449,9 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: "Trả cho chủ sở hữu", exact: true }).click();
     const modal = page.locator(".custody-modal");
     await modal.getByLabel("Liên kết claim trực tuyến (không bắt buộc)").selectOption(claim.claimId);
+    await modal.getByRole("button", { name: "Mở trợ lý AI kho", exact: true }).click();
+    await expect(modal.getByLabel("Tin nhắn cho trợ lý AI")).toBeVisible();
+    await modal.getByRole("button", { name: "Thu nhỏ trợ lý AI" }).click();
     await modal.getByRole("button", { name: "Xác minh claim tại quầy", exact: true }).click();
     await expect(modal.locator("#return-claimReviewReason-error")).toBeVisible();
     expect(verified).toBe(false);

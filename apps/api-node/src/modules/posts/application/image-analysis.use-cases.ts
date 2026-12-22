@@ -1,3 +1,4 @@
+import type { ImageModerator } from "./image-moderator.port.js";
 import type { ImageAnalyzer } from "./image-analyzer.port.js";
 
 import type { PostRepository } from "./post.repository.port.js";
@@ -11,6 +12,7 @@ import { AppError } from "../../../shared/domain/app-error.js";
 import { validateImageUpload } from "../../../shared/domain/media.js";
 
 import { matchSuggestedCategory } from "../domain/image-category.js";
+import { sentenceCase } from "../domain/image-description.js";
 
 const MAX_ANALYSIS_IMAGES = 5;
 
@@ -22,7 +24,8 @@ export interface PostImageAnalysisResult {
   suggestedCategory: ReturnType<typeof matchSuggestedCategory>;
   visualAttributes: string[];
   visibleText: string[];
-  confidence: number;
+  confidence: number | null;
+  confidence_source?: "unavailable" | "provider";
   warnings: string[];
   assistedBy: string;
   model: string;
@@ -30,10 +33,17 @@ export interface PostImageAnalysisResult {
   imageEmbedding?: number[] | null;
 }
 
-export function createImageAnalysisUseCases({ postRepository, analyzer }: { postRepository: Pick<PostRepository, "getFormCatalog">; analyzer: ImageAnalyzer; }) {
+export function createImageAnalysisUseCases({ postRepository, analyzer: defaultAnalyzer, analyzers, moderator }: {
+  postRepository: Pick<PostRepository, "getFormCatalog">;
+  analyzer: ImageAnalyzer;
+  moderator?: ImageModerator;
+  analyzers?: Partial<Record<"gemini" | "deepseek", ImageAnalyzer>>;
+}) {
 
   const useCases = {
-    async analyzePostImages(files: ImageUpload[], type: AnalyzePostImageInput["type"]): Promise<PostImageAnalysisResult> {
+    async analyzePostImages(files: ImageUpload[], type: AnalyzePostImageInput["type"], provider?: "gemini" | "deepseek", signal?: AbortSignal): Promise<PostImageAnalysisResult> {
+      const analyzer = provider ? analyzers?.[provider] : defaultAnalyzer;
+      if (!analyzer) throw new AppError("unavailable", `Dịch vụ ${provider === "deepseek" ? "DeepSeek" : "Gemini"} chưa được cấu hình.`);
       if (!files.length) throw new AppError("bad_request", "Cần gửi ít nhất một ảnh để phân tích.");
       if (files.length > MAX_ANALYSIS_IMAGES) {
         throw new AppError("bad_request", `Chỉ được phân tích tối đa ${MAX_ANALYSIS_IMAGES} ảnh trong một lần.`);
@@ -43,21 +53,28 @@ export function createImageAnalysisUseCases({ postRepository, analyzer }: { post
       if (totalBytes > MAX_ANALYSIS_TOTAL_BYTES) {
         throw new AppError("payload_too_large", "Tổng dung lượng ảnh phân tích không được vượt quá 14 MB.");
       }
+      const admission = await moderator?.assertAllowed(files, signal, { mode: "analyze" });
+      if (admission?.sensitiveDocument) {
+        throw new AppError("invalid_input", "Giấy tờ và thẻ không được tạo mô tả bằng AI. Bạn vẫn có thể chọn danh mục, nhập mô tả chung và đăng bài để Staff/Admin tiếp nhận.");
+      }
       const catalog = await postRepository.getFormCatalog();
       const leafCategories = catalog.categories.filter((category) => category.parentId !== null);
       if (!leafCategories.length) throw new AppError("unavailable", "Danh mục vật phẩm chưa sẵn sàng để phân tích ảnh.");
 
-      const result = await analyzer.analyze(files, type, leafCategories.map((category) => category.name));
+      signal?.throwIfAborted();
+      const result = await analyzer.analyze(files, type, leafCategories.map((category) => category.name), { signal });
       const suggestedCategory = matchSuggestedCategory(result.categoryName, leafCategories);
       return {
-        title: result.title,
-        description: result.description,
+        title: sentenceCase(result.title),
+        description: sentenceCase(result.description),
         suggestedCategory,
         visualAttributes: result.visualAttributes,
         visibleText: result.visibleText,
         confidence: result.confidence,
+        confidence_source: result.confidence_source ?? (result.confidence === null ? "unavailable" : "provider"),
         warnings: result.warnings,
-        assistedBy: analyzer.model.includes("local") ? "DINOv2 + EasyOCR AI (local)" : "Gemini image understanding",
+        assistedBy: analyzer.model.toLowerCase().includes("deepseek") ? "DeepSeek image understanding (Vilao)"
+          : analyzer.model.includes("local") ? "DINOv2 AI (local)" : "Gemini image understanding",
         model: analyzer.model,
         imageCount: files.length,
         imageEmbedding: result.imageEmbedding ?? null

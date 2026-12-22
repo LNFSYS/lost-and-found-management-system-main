@@ -6,7 +6,8 @@ export interface ImageAnalysis {
   categoryName: string;
   visualAttributes: string[];
   visibleText: string[];
-  confidence: number;
+  confidence: number | null;
+  confidence_source?: "unavailable" | "provider";
   warnings: string[];
   imageEmbedding?: number[] | null;
   isSensitiveDocument?: boolean;
@@ -15,6 +16,7 @@ export interface ImageAnalysis {
 }
 
 export interface ImageAnalyzerContext {
+  signal?: AbortSignal;
   title?: string;
   description?: string;
 }

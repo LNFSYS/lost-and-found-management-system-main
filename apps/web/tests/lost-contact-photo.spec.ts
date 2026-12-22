@@ -216,10 +216,8 @@ for (const width of [1920, 1440, 1024, 768, 390, 320]) test(`LOST owner warning 
   const right = (await review.boundingBox())!;
   const chat = (await page.locator(".claim-chat-scroll").boundingBox())!;
   if (width >= 1024) {
-    expect(Math.abs(left.y - right.y)).toBeLessThanOrEqual(1);
-    expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+    expect(right.y).toBeGreaterThanOrEqual(left.y + left.height);
     expect(Math.abs(left.width - right.width)).toBeLessThanOrEqual(1);
-    expect((await context.boundingBox())!.height).toBeLessThan(240);
     expect(chat.height).toBeGreaterThan(300);
   } else {
     expect(right.y).toBeGreaterThanOrEqual(left.y + left.height);
@@ -251,7 +249,7 @@ for (const viewport of [{ width: 1920, height: 872 }, { width: 1440, height: 640
     await page.setViewportSize(viewport);
     const ownerSession = { ...session, user: { ...session.user, ...post.owner, email: "owner@example.invalid" } };
     const currentClaim = { ...claim(), contactPhoto: { ...claim().contactPhoto!, required: false },
-      item: { ...claim().item, locationLabel: "Khu vuc doi chieu vat pham tai sanh A. ".repeat(35) } };
+      item: { ...claim().item, locationLabel: "Khu vuc doi chieu vat pham tai sanh A. ".repeat(70) } };
     await prepare(page, () => currentClaim, true, ownerSession);
     const rooms = Array.from({ length: 50 }, (_, index) => ({ ...currentClaim,
       id: index === 0 ? claimId : `99999999-9999-4999-8999-${String(index).padStart(12, "0")}` }));

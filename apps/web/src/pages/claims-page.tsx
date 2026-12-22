@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, ChevronDown, ChevronUp, Clock3, FileCheck2, FileWarning, Image, LockKeyhole, MessageCircle, Phone, PhoneOff, Plus, RefreshCw, Search, Send, ShieldCheck, Video, VideoOff, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ChevronDown, ChevronUp, Clock3, FileCheck2, FileWarning, Image, Info, LockKeyhole, MessageCircle, MoreVertical, Phone, PhoneOff, Plus, RefreshCw, Search, Send, ShieldCheck, Video, VideoOff, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { Socket } from "socket.io-client";
@@ -87,13 +87,38 @@ function ClaimList({ claims, selectedId, userId, onSelect }: { claims: ClaimReco
   })}</div>;
 }
 
-function MessageBubble({ message, own, user, onReplyQuestion }: { message: ClaimMessage; own: boolean; user?: { id: string }; onReplyQuestion?: (question: string) => void }) {
-  const isDecisionNotification = message.content?.startsWith("⚖️ ");
+function MessageBubble({ message, own, user, onReplyQuestion, onOpenAppointment }: { message: ClaimMessage; own: boolean; user?: { id: string }; onReplyQuestion?: (question: string) => void; onOpenAppointment?: () => void }) {
+  const isDecisionNotification =
+    message.messageType === "SYSTEM" ||
+    message.content?.startsWith("⚖️ ") ||
+    message.content?.startsWith("📅 ") ||
+    message.content?.startsWith("📝 ");
   const isVerificationQuestion = message.content?.startsWith("🔍 Câu hỏi xác minh:") && !message.content?.includes("✏️ Câu trả lời:");
   const isCallMessage = message.content?.startsWith("📞 ") || message.content?.startsWith("📹 ");
   const shouldShowReply = isVerificationQuestion && !own && user && message.sender.id !== user.id;
+  const isAppointmentProposalForRecipient = !own && Boolean(message.content?.includes("đã đề xuất lịch hẹn trả đồ"));
 
-  if (isDecisionNotification) return <div className="claim-message claim-message--system" role="status"><p>{message.content}</p><time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time></div>;
+  if (isDecisionNotification) {
+    return (
+      <div className={`claim-message claim-message--system${isAppointmentProposalForRecipient ? " claim-message--system-guide" : ""}`} role="status">
+        <p>{message.content}</p>
+        {isAppointmentProposalForRecipient && (
+          <p className="claim-message__guide">
+            Bạn hãy vào mục <strong>Lịch hẹn</strong> để xác minh và phản hồi lịch hẹn.
+            {onOpenAppointment && (
+              <>
+                {" "}
+                <button type="button" className="claim-message__action-link" onClick={onOpenAppointment}>
+                  Mở Lịch hẹn
+                </button>
+              </>
+            )}
+          </p>
+        )}
+        <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>
+      </div>
+    );
+  }
   
   if (isCallMessage) {
     const isVideo = message.content?.startsWith("📹");
@@ -339,10 +364,10 @@ export function ClaimsPage() {
   const [verificationError, setVerificationError] = useState("");
   const [verificationTemplates, setVerificationTemplates] = useState<VerificationTemplatesResponse | null>(null);
   const [showVerificationModal, setShowVerificationModal] = useState(false);
+  const [openAppointmentsSignal, setOpenAppointmentsSignal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [roomLoading, setRoomLoading] = useState(false);
   const [sending, setSending] = useState(false);
-  const [withdrawing, setWithdrawing] = useState(false);
   const [messageDraft, setMessageDraft] = useState("");
   const [replyingToQuestion, setReplyingToQuestion] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -353,14 +378,24 @@ export function ClaimsPage() {
   const [attachmentMenu, setAttachmentMenu] = useState(false);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
 
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const headerMenuRef = useRef<HTMLDivElement>(null);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+
   useEffect(() => {
-    if (!attachmentMenu) return;
+    if (!attachmentMenu && !headerMenuOpen) return;
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setAttachmentMenu(false);
+      if (event.key === "Escape") {
+        setAttachmentMenu(false);
+        setHeaderMenuOpen(false);
+      }
     }
     function handleClickOutside(event: MouseEvent) {
       if (attachmentMenuRef.current && !attachmentMenuRef.current.contains(event.target as Node)) {
         setAttachmentMenu(false);
+      }
+      if (headerMenuRef.current && !headerMenuRef.current.contains(event.target as Node)) {
+        setHeaderMenuOpen(false);
       }
     }
     document.addEventListener("keydown", handleKeyDown);
@@ -369,14 +404,15 @@ export function ClaimsPage() {
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [attachmentMenu]);
+  }, [attachmentMenu, headerMenuOpen]);
   const [chatFile, setChatFile] = useState<File | null>(null);
   const [chatPreview, setChatPreview] = useState("");
   const [checkedQuestions, setCheckedQuestions] = useState<{ claimId: string; questions: string[] } | null>(null);
   const [questionsExpanded, setQuestionsExpanded] = useState(true);
   const questionToggle = useRef<HTMLButtonElement>(null);
   const [evidenceUploadRequest, setEvidenceUploadRequest] = useState(0);
-  const [contextCollapsed, setContextCollapsed] = useState(true);
+  const [contextCollapsed, setContextCollapsed] = useState(false);
+  const inspectorVerificationRef = useRef<HTMLElement>(null);
   const call = useCall();
   const calleeId = claim ? (claim.claimantId === user?.id ? claim.finderId : claim.claimantId) : null;
   const chatFileInput = useRef<HTMLInputElement>(null);
@@ -391,7 +427,6 @@ export function ClaimsPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pendingMessage = useRef<{ content: string; clientMessageId: string } | null>(null);
   const pendingOpenDecision = useRef<{ decision: "ACCEPT" | "DECLINE" | "REQUEST_MORE_INFO"; key: string } | null>(null);
-  const pendingWithdrawal = useRef<string | null>(null);
   const roomSyncInFlight = useRef(false);
   const syncAgain = useRef(false);
 
@@ -625,7 +660,7 @@ export function ClaimsPage() {
   }, [claimId, composePostId, navigate]);
 
   useEffect(() => {
-    setContextCollapsed(true);
+    setContextCollapsed(false);
     const hasClaimHandoff = Boolean(claimId && location.state?.claimId === claimId);
     const handoffClaim = hasClaimHandoff && location.state?.initialClaim?.id === claimId
       ? location.state.initialClaim as ClaimRecord : null;
@@ -653,15 +688,14 @@ export function ClaimsPage() {
     pendingImage.current = null; pendingQuestion.current = null; sendInFlight.current = false;
     setReplyingToQuestion(null);
     setShowVerificationModal(false);
+    setOpenAppointmentsSignal(0);
     setSending(false);
-    setWithdrawing(false);
     setOpeningConversation(false);
     setOpeningReason("");
     setLoadingOlder(false);
     setAttachmentMenu(false);
     pendingMessage.current = null;
     pendingOpenDecision.current = null;
-    pendingWithdrawal.current = null;
     roomSyncInFlight.current = false;
     syncAgain.current = false;
     if (claimId) {
@@ -744,6 +778,20 @@ export function ClaimsPage() {
               if (active && selectedClaimId.current === targetClaimId) applyClaimUpdate(updated);
             }).catch(() => undefined);
           }
+        } else if (event.workflow === "APPOINTMENT" || event.workflow === "RETURN") {
+          const openClaimId = selectedClaimId.current;
+          window.dispatchEvent(new CustomEvent("lnfs:appointment-sync", {
+            detail: {
+              claimId: openClaimId,
+              appointmentId: event.notification.entityType === "APPOINTMENT" ? event.notification.entityId : undefined
+            }
+          }));
+          if (openClaimId) {
+            void loadVerification(openClaimId);
+            void api.getClaim(openClaimId).then(updated => {
+              if (active && selectedClaimId.current === openClaimId) applyClaimUpdate(updated);
+            }).catch(() => undefined);
+          }
         }
       }
     });
@@ -781,6 +829,15 @@ export function ClaimsPage() {
           void api.listClaimEvidence(claimId).then(result => {
             if (active && isCurrentRoom(claimId, generation)) setEvidence(result.items);
           }).catch(() => undefined);
+        }
+        if (
+          message.messageType === "SYSTEM" ||
+          message.content?.startsWith("📅 ") ||
+          message.content?.startsWith("📝 ") ||
+          message.content?.startsWith("⚖️ ")
+        ) {
+          void loadVerification(claimId);
+          window.dispatchEvent(new CustomEvent("lnfs:appointment-sync", { detail: { claimId } }));
         }
       }
     });
@@ -949,22 +1006,6 @@ export function ClaimsPage() {
     } finally { if (isCurrentRoom(claimId, generation)) { sendInFlight.current = false; setSending(false); } }
   }
 
-  async function withdraw() {
-    if (!claimId) return;
-    const generation = roomRequest.current.generation;
-    setWithdrawing(true);
-    setError("");
-    try {
-      pendingWithdrawal.current ??= crypto.randomUUID();
-      await api.withdrawClaim(claimId, pendingWithdrawal.current);
-      if (!isCurrentRoom(claimId, generation)) return;
-      pendingWithdrawal.current = null;
-      await loadClaimRoom(claimId);
-    } catch (failure) {
-      if (isCurrentRoom(claimId, generation)) setError(failure instanceof Error ? failure.message : "Không thể đóng claim");
-    } finally { if (isCurrentRoom(claimId, generation)) setWithdrawing(false); }
-  }
-
   function applyClaimUpdate(updated: ClaimRecord) {
     if (selectedClaimId.current === updated.id) setClaim(updated);
     setClaims((current) => current.map((item) => item.id === updated.id ? {
@@ -995,8 +1036,11 @@ export function ClaimsPage() {
 
   function jumpTo(sectionId: string) {
     setAttachmentMenu(false);
+    setMobileInspectorOpen(true);
     setEvidenceUploadRequest(value => value + 1);
-    document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => {
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 100);
   }
 
   const sensitiveDocument = /thẻ|giấy|cccd|cmnd|bằng lái|ngân hàng/i.test(claim?.item?.categoryName ?? "");
@@ -1042,13 +1086,13 @@ export function ClaimsPage() {
                 <div className="claim-chat-topbar">
                   <button
                     type="button"
-                    className="claim-back-button"
-                    title="Quay lại danh sách cuộc trò chuyện"
-                    aria-label="Quay lại danh sách cuộc trò chuyện"
+                    className="claim-back-button mobile-conversation-toggle"
+                    title={`Cuộc trò chuyện (${claims.length})`}
+                    aria-label={`Cuộc trò chuyện (${claims.length})`}
                     onClick={() => navigate("/claims")}
                   >
                     <ArrowLeft size={16} />
-                    <span>Quay lại</span>
+                    <span>Cuộc trò chuyện ({claims.length})</span>
                   </button>
                   <div className="claim-chat-identity">
                     <div className="claim-chat-avatar">
@@ -1062,10 +1106,14 @@ export function ClaimsPage() {
                           <i /> {claim.canSend ? "Đang hoạt động" : statusLabels[claim.status]}
                         </span>
                       </div>
-                      <div className="claim-chat-item-tag" title={claimTitle(claim)}>
+                      <div className="claim-chat-item-tag claim-chat-desktop-tag" title={claimTitle(claim)}>
                         <span className="claim-item-tag-icon">📦</span>
                         <small>{claimTitle(claim)}</small>
                       </div>
+                      <h2 className="claim-chat-item-tag claim-chat-mobile-heading" style={{ margin: 0, fontSize: "inherit", fontWeight: "normal" }} title={claimTitle(claim)}>
+                        <span className="claim-item-tag-icon">📦</span>
+                        <small>{claimTitle(claim)}</small>
+                      </h2>
                     </div>
                   </div>
 
@@ -1112,36 +1160,81 @@ export function ClaimsPage() {
                       <button
                         type="button"
                         className={`claim-toggle-context-btn ${contextCollapsed ? "is-collapsed" : ""}`}
-                        onClick={() => setContextCollapsed(v => !v)}
+                        onClick={() => {
+                          if (window.innerWidth <= 768) {
+                            setContextCollapsed(false);
+                            setMobileInspectorOpen(true);
+                            setTimeout(() => inspectorVerificationRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 0);
+                            return;
+                          }
+                          setContextCollapsed(v => {
+                            const next = !v;
+                            if (!next) {
+                              setTimeout(() => inspectorVerificationRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 0);
+                            }
+                            return next;
+                          });
+                        }}
                         title={contextCollapsed ? "Mở thông tin xác minh & an toàn" : "Thu gọn thông tin xác minh & an toàn"}
                       >
-                        <ShieldCheck size={15} />
+                        <ShieldCheck size={16} />
                         <span>{contextCollapsed ? "Xem xác minh" : "Thu gọn"}</span>
                         {contextCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
                       </button>
                     )}
-                    <Link className="claim-action-icon-btn" to={`/reports?targetType=CLAIM&targetId=${claim.id}`} title="Báo cáo claim"><FileWarning size={16} /></Link>
-                    {claim.claimantId === user?.id && ["PENDING", "CONVERSATION_OPEN", "NEED_MORE_INFO"].includes(claim.status) && (
-                      <button type="button" className="claim-action-icon-btn claim-close-button" disabled={withdrawing} onClick={() => void withdraw()} title="Đóng claim"><X size={16} /></button>
-                    )}
+                    <div className="claim-desktop-actions">
+                      <button
+                        type="button"
+                        className="claim-action-icon-btn claim-inspector-btn"
+                        onClick={() => setMobileInspectorOpen(v => !v)}
+                        title="Thông tin & Bằng chứng"
+                      >
+                        <Info size={16} />
+                      </button>
+                      <Link className="claim-action-icon-btn" to={`/reports?targetType=CLAIM&targetId=${claim.id}`} title="Báo cáo claim"><FileWarning size={16} /></Link>
+                    </div>
+                    <div className="claim-mobile-menu-container" ref={headerMenuRef}>
+                      <button
+                        type="button"
+                        className="claim-action-icon-btn claim-more-btn"
+                        onClick={() => setHeaderMenuOpen(v => !v)}
+                        aria-expanded={headerMenuOpen}
+                        title="Thao tác khác"
+                      >
+                        <MoreVertical size={18} />
+                      </button>
+                      {headerMenuOpen && (
+                        <div className="claim-header-dropdown-menu">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              setMobileInspectorOpen(true);
+                            }}
+                          >
+                            <Info size={16} />
+                            <span>Thông tin & Bằng chứng</span>
+                          </button>
+                          <Link
+                            to={`/claims/${claim.id}/history`}
+                            onClick={() => setHeaderMenuOpen(false)}
+                          >
+                            <Clock3 size={16} />
+                            <span>Lịch sử xác minh</span>
+                          </Link>
+                          <Link
+                            to={`/reports?targetType=CLAIM&targetId=${claim.id}`}
+                            onClick={() => setHeaderMenuOpen(false)}
+                          >
+                            <FileWarning size={16} />
+                            <span>Báo cáo claim</span>
+                          </Link>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                {!contextCollapsed && (
-                  <div className={`claim-chat-context${showLostOwnerSafetyNote ? " claim-chat-context--with-safety" : ""}`}>
-                    {showLostOwnerSafetyNote && <aside className="claim-lost-safety-note" aria-label="Lưu ý tránh lừa đảo">
-                      <AlertTriangle aria-hidden="true" />
-                      <div>
-                        <strong>Hãy xin ảnh vật phẩm trước khi hẹn nhận đồ</strong>
-                        <p>Yêu cầu người liên hệ gửi ảnh hiện tại và đối chiếu đặc điểm riêng của món đồ. Không chuyển tiền hoặc cung cấp thông tin nhạy cảm; ảnh tương đồng chưa chứng minh họ đang giữ đồ.</p>
-                      </div>
-                    </aside>}
-                    <div className="claim-chat-review">
-                      <ClaimVerificationPanel key={`review:${claim.id}`} claim={claim} verification={verification} loading={verificationLoading} loadError={verificationError} onRetry={() => void loadVerification(claim.id, true)} onVerificationChange={value => { if (isCurrentRoom(claim.id, displayedGeneration)) setVerification(value); }} onClaimChange={value => { if (isCurrentRoom(claim.id, displayedGeneration)) applyClaimUpdate(value); }} onDecisionMessage={(message) => { if (isCurrentRoom(claim.id, displayedGeneration)) setMessages((current) => mergeMessages(current, [message])); }} />
-                      <Link className="claim-history-link" to={`/claims/${claim.id}/history`}><Clock3 size={15} /> Lịch sử claim và xác minh</Link>
-                    </div>
-                  </div>
-                )}
                 {claim.canSend && claim.finderId === user?.id && suggestedQuestions.length > 0 && <section className="claim-question-suggestions" aria-label="Câu hỏi đối chiếu vật phẩm">
                   <button ref={questionToggle} type="button" className="claim-question-toggle" aria-expanded={questionsExpanded} aria-controls="claim-question-options" title={questionsExpanded ? "Thu gọn câu hỏi" : "Mở câu hỏi gợi ý"} onClick={() => setQuestionsExpanded(value => !value)}><MessageCircle aria-hidden="true" /><span>Câu hỏi gợi ý ({Math.min(3, suggestedQuestions.length)})</span>{questionsExpanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}</button>
                   <div id="claim-question-options" className="claim-question-options" role="group" aria-label="Câu hỏi từ ảnh" hidden={!questionsExpanded}>
@@ -1167,7 +1260,7 @@ export function ClaimsPage() {
                 <div className="claim-chat-scroll">
                   <div className="claim-messages">
                     {messageCursor && <button className="claim-load-older" type="button" disabled={loadingOlder} onClick={() => void loadOlderMessages()}><RefreshCw className={loadingOlder ? "is-spinning" : ""} /> {loadingOlder ? "Đang tải..." : "Tin nhắn cũ hơn"}</button>}
-                    {messages.length ? messages.map((message) => <MessageBubble key={message.id} message={message} own={message.sender.id === user?.id} user={user ?? undefined} onReplyQuestion={handleReplyQuestion} />) : <div className="claim-messages__empty"><MessageCircle /><span>Chưa có tin nhắn.</span></div>}
+                    {messages.length ? messages.map((message) => <MessageBubble key={message.id} message={message} own={message.sender.id === user?.id} user={user ?? undefined} onReplyQuestion={handleReplyQuestion} onOpenAppointment={verification?.appointmentEligible && !verification?.roomEscalation ? () => setOpenAppointmentsSignal((value) => value + 1) : undefined} />) : <div className="claim-messages__empty"><MessageCircle /><span>Chưa có tin nhắn.</span></div>}
                     <div ref={messagesEndRef} />
                   </div>
                 </div>
@@ -1194,7 +1287,28 @@ export function ClaimsPage() {
               </>}
             </section>
 
-            <aside className="claim-inspector">
+            <aside className={`claim-inspector${mobileInspectorOpen ? " claim-inspector--mobile-open" : ""}`}>
+              <div className="claim-inspector-mobile-header">
+                <h3>Thông tin &amp; Bằng chứng</h3>
+                <button type="button" onClick={() => setMobileInspectorOpen(false)} aria-label="Đóng"><X size={18} /></button>
+              </div>
+              {!contextCollapsed && (showLostOwnerSafetyNote || Boolean(verification) || Boolean(verificationError) || Boolean(verificationLoading)) && (
+                <section ref={inspectorVerificationRef} className={`claim-inspector-verification claim-chat-context${showLostOwnerSafetyNote ? " claim-chat-context--with-safety" : ""}`} aria-label="Xác minh và lịch hẹn">
+                  {showLostOwnerSafetyNote && (
+                    <aside className="claim-lost-safety-note" aria-label="Lưu ý tránh lừa đảo">
+                      <AlertTriangle aria-hidden="true" />
+                      <div>
+                        <strong>Hãy xin ảnh vật phẩm trước khi hẹn nhận đồ</strong>
+                        <p>Yêu cầu người liên hệ gửi ảnh hiện tại và đối chiếu đặc điểm riêng của món đồ. Không chuyển tiền hoặc cung cấp thông tin nhạy cảm; ảnh tương đồng chưa chứng minh họ đang giữ đồ.</p>
+                      </div>
+                    </aside>
+                  )}
+                  <div className="claim-chat-review">
+                    <ClaimVerificationPanel key={`review:${claim.id}`} claim={claim} verification={verification} loading={verificationLoading} loadError={verificationError} onRetry={() => void loadVerification(claim.id, true)} onVerificationChange={value => { if (isCurrentRoom(claim.id, displayedGeneration)) setVerification(value); }} onClaimChange={value => { if (isCurrentRoom(claim.id, displayedGeneration)) applyClaimUpdate(value); }} onDecisionMessage={(message) => { if (isCurrentRoom(claim.id, displayedGeneration)) setMessages((current) => mergeMessages(current, [message])); }} onSyncMessages={() => { if (isCurrentRoom(claim.id, displayedGeneration)) void loadClaimRoom(claim.id, true); }} openAppointmentsSignal={openAppointmentsSignal} />
+                    <Link className="claim-history-link" to={`/claims/${claim.id}/history`}><Clock3 size={15} /> Lịch sử claim và xác minh</Link>
+                  </div>
+                </section>
+              )}
               <ClaimItemPanel claim={claim} />
               <ClaimEvidencePanel key={`evidence:${claim.id}`} claimId={claim.id} evidence={evidence} sensitiveDocument={sensitiveDocument} canUpload={Boolean(claim.canSend)} uploadRequest={evidenceUploadRequest} onEvidenceAdded={(item) => { if (isCurrentRoom(claim.id, displayedGeneration)) setEvidence((current) => current.some(value => value.id === item.id) ? current : [...current, item]); }} />
             </aside>

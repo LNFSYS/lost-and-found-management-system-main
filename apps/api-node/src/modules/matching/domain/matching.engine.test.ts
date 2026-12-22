@@ -135,4 +135,52 @@ describe("hybrid matching engine", () => {
     assert.ok(result.totalScore >= 0.75);
     assert.ok(result.explanation.reasons.some((r) => r.includes("Vector thị giác DINOv2 100%")));
   });
+
+  it("scores 100% time match when a FOUND post falls within the LOST post time window (range)", () => {
+    // LOST from 7:00 AM to 10:00 AM
+    const lost = candidate({
+      type: "LOST",
+      lostFoundAt: "2026-08-20T07:00:00.000Z",
+      lostFoundEndAt: "2026-08-20T10:00:00.000Z"
+    });
+
+    // FOUND at 9:15 AM (inside the window)
+    const foundInside = candidate({
+      id: "found-inside-window",
+      userId: "finder-1",
+      type: "FOUND",
+      lostFoundAt: "2026-08-20T09:15:00.000Z"
+    });
+
+    const result = scoreMatchCandidates(lost, [foundInside])[0];
+    assert.equal(result.timeScore, 1);
+    assert.equal(result.explanation.daysDiff, 0);
+  });
+
+  it("matches transit locations when a LOST post specifies multiple locations along a route", () => {
+    // LOST post with transit locations: Room 312, Room 311, Canteen
+    const lostWithRoute = candidate({
+      type: "LOST",
+      roomText: null,
+      customLocation: null,
+      transitLocations: [
+        { areaId: "area-alpha", buildingId: "building-alpha", roomText: "phòng 312", customLocation: null },
+        { areaId: "area-alpha", buildingId: "building-alpha", roomText: "phòng 311", customLocation: null },
+        { areaId: "area-alpha", buildingId: null, roomText: null, customLocation: "căn tin" }
+      ]
+    });
+
+    // FOUND post picked up at "phòng 311"
+    const foundAtRoom311 = candidate({
+      id: "found-at-311",
+      userId: "finder-2",
+      type: "FOUND",
+      roomText: "phòng 311",
+      customLocation: null
+    });
+
+    const result = scoreMatchCandidates(lostWithRoute, [foundAtRoom311])[0];
+    assert.equal(result.locationScore, 1);
+    assert.ok(result.explanation.locationReason.includes("phòng 311"));
+  });
 });

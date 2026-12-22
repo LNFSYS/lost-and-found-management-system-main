@@ -1,3 +1,4 @@
+import { IncidentDateTimeField } from "./incident-date-time-field";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -273,7 +274,7 @@ export function CampusRadarDashboard() {
           <div className="radar-filter-dates">
             <label className="radar-date-input-group">
               <span>Từ ngày:</span>
-              <input
+              <IncidentDateTimeField
                 type="date"
                 value={fromDate}
                 max={toDate}
@@ -282,7 +283,7 @@ export function CampusRadarDashboard() {
             </label>
             <label className="radar-date-input-group">
               <span>Đến ngày:</span>
-              <input
+              <IncidentDateTimeField
                 type="date"
                 value={toDate}
                 min={fromDate}

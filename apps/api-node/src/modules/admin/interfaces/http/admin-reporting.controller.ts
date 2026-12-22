@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import type { AdminReportingUseCases } from "../../application/admin-reporting.use-cases.js";
 import {
   adminReportIdParamSchema,
+  moderatePostSchema,
   dashboardKpiQuerySchema,
   listModerationReportsQuerySchema,
   reviewModerationReportSchema,
@@ -18,6 +19,10 @@ export function createAdminReportingController({ adminReportingService }: {
     return request.auth!.sub;
   }
   const adminReportingController = {
+    async moderatePost(request: Request, response: Response) {
+      await adminReportingService.moderatePost(actorId(request), routeId(request), moderatePostSchema.parse(request.body));
+      response.status(204).end();
+    },
     async listReports(request: Request, response: Response) {
       response.json(await adminReportingService.listReports(listModerationReportsQuerySchema.parse(request.query)));
     },

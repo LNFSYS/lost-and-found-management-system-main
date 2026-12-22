@@ -72,6 +72,7 @@ export function createWarehouseConversationUseCases(options: {
             finderContact: analysis.fields.finderContact,
             conditionNotes: analysis.fields.conditionNotes,
             accessories: analysis.fields.accessories,
+            receivedAt: analysis.fields.receivedAt ?? null,
             receivedQuantity: analysis.fields.receivedQuantity
           },
           assistantMessage: analysis.assistantMessage,

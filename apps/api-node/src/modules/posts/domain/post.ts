@@ -27,6 +27,20 @@ export interface StoredMediaRecord extends PostMediaRecord {
   postDeletedAt: string | null;
 }
 
+export interface PostTransitLocationRecord {
+  id: string;
+  postId: string;
+  areaId: string | null;
+  areaName?: string | null;
+  buildingId: string | null;
+  buildingName?: string | null;
+  roomText: string | null;
+  customLocation: string | null;
+  timeEstimateText: string | null;
+  sortOrder: number;
+  createdAt: string;
+}
+
 export interface PostRecord {
   id: string;
   userId: string;
@@ -47,6 +61,7 @@ export interface PostRecord {
   customLocation: string | null;
   contactInfo: string | null;
   lostFoundAt: string | null;
+  lostFoundEndAt?: string | null;
   handoverPointId: string | null;
   handoverPointName: string | null;
   handoverPointAddress: string | null;
@@ -57,4 +72,5 @@ export interface PostRecord {
   updatedAt: string;
   deletedAt: string | null;
   media: PostMediaRecord[];
+  transitLocations?: PostTransitLocationRecord[];
 }

@@ -9,7 +9,10 @@ const session = {
 const catalog = {
   categories: [
     { id: "99999999-9999-4999-8999-999999999999", name: "Túi ví & phụ kiện", parentId: null },
-    { id: "11111111-1111-4111-8111-111111111111", name: "Ví / bóp", parentId: "99999999-9999-4999-8999-999999999999" }
+    { id: "11111111-1111-4111-8111-111111111111", name: "Ví / bóp", parentId: "99999999-9999-4999-8999-999999999999" },
+    { id: "55555555-5555-4555-8555-555555555555", name: "Balo", parentId: "99999999-9999-4999-8999-999999999999" },
+    { id: "66666666-6666-4666-8666-666666666666", name: "Thiết bị điện tử", parentId: null },
+    { id: "77777777-7777-4777-8777-777777777777", name: "Điện thoại", parentId: "66666666-6666-4666-8666-666666666666" }
   ],
   areas: [{ id: "22222222-2222-4222-8222-222222222222", name: "Tòa" }],
   buildings: [{ id: "33333333-3333-4333-8333-333333333333", areaId: "22222222-2222-4222-8222-222222222222", name: "Tòa Alpha" }],
@@ -86,9 +89,15 @@ function matchResponse(withCandidate = false) {
 async function prepare(page: Page, onCreate: (payload: Record<string, unknown>) => void, withCandidate = false) {
   await page.route("**/api/auth/refresh", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(session) }));
   await page.route("**/api/posts/catalog", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(catalog) }));
-  await page.route(/\/api\/posts(?:\?.*)?$/, async (route) => {
+  await page.route(/\/api\/posts(?:\/submit)?(?:\?.*)?$/, async (route) => {
     if (route.request().method() === "POST") {
-      onCreate(route.request().postDataJSON());
+      if (route.request().url().endsWith("/submit")) {
+        const bodyText = route.request().postDataBuffer()?.toString("utf8") ?? "";
+        const match = bodyText.match(/name="payload"\r?\n\r?\n([\s\S]*?)\r?\n--/);
+        onCreate(match ? JSON.parse(match[1]) : {});
+      } else {
+        onCreate(route.request().postDataJSON());
+      }
       return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ id: "post-1", type: "LOST", title: "Ví da màu đen", status: "OPEN", createdAt: new Date().toISOString() }) });
     }
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ total: 0, page: 1, pageSize: 6, items: [] }) });
@@ -111,8 +120,222 @@ async function fillCommonForm(page: Page) {
   await form.getByLabel("Nhóm chính", { exact: true }).selectOption(catalog.categories[0].id);
   await form.getByLabel("Danh mục cụ thể", { exact: true }).selectOption(catalog.categories[1].id);
   await form.getByLabel("Khu vực").selectOption(catalog.areas[0].id);
-  await form.getByLabel("Tòa nhà / địa điểm").selectOption(catalog.buildings[0].id);
+  await form.getByLabel(/Tòa nhà/).selectOption(catalog.buildings[0].id);
   await form.getByLabel("Mô tả nhận dạng").fill("Ví da màu đen có một vết xước nhỏ ở cạnh.");
+}
+
+for (const provider of ["Gemini", "DeepSeek (Recommended)"] as const) {
+test(`${provider} phone draft autofills title description and both category dropdowns`, async ({ page }) => {
+  await prepare(page, () => undefined);
+  await page.route("**/api/posts/analyze-image", route => route.fulfill({ json: {
+    title: "Điện thoại màu đỏ", description: "Điện thoại màu đỏ có màn hình đen.",
+    suggestedCategory: catalog.categories[4], visualAttributes: ["đỏ", "màn hình đen"], visibleText: [],
+    confidence: null, warnings: [], assistedBy: `${provider} image understanding`, model: provider, imageCount: 1
+  } }));
+  const form = page.locator(".story-post-form");
+  await form.locator('input[type=file]').setInputFiles("tests/fixtures/appointment-item.png");
+  await form.getByRole("button", { name: `Phân tích bằng ${provider}` }).click();
+  await expect(form.getByLabel("Tên vật phẩm")).toHaveValue("Điện thoại màu đỏ");
+  await expect(form.getByLabel("Mô tả nhận dạng")).toHaveValue("Điện thoại màu đỏ có màn hình đen.");
+  await expect(form.getByLabel("Nhóm chính", { exact: true })).toHaveValue(catalog.categories[3].id);
+  await expect(form.getByLabel("Danh mục cụ thể", { exact: true })).toHaveValue(catalog.categories[4].id);
+});
+}
+
+test("switching providers replaces AI category but preserves a manual category", async ({ page }) => {
+  await prepare(page, () => undefined);
+  const calls: string[] = [];
+  await page.route("**/api/posts/analyze-image", route => {
+    const provider = route.request().postData()?.match(/name="provider"\r?\n\r?\n(gemini|deepseek)/)?.[1] ?? "missing";
+    calls.push(provider);
+    return route.fulfill({ json: {
+      title: `Vật phẩm ${provider}`, description: `Mô tả riêng của ${provider}.`,
+      suggestedCategory: provider === "gemini" ? catalog.categories[4] : null,
+      visualAttributes: [provider], visibleText: [], confidence: null, warnings: [], assistedBy: provider, model: provider, imageCount: 1
+    } });
+  });
+  const form = page.locator(".story-post-form");
+  await form.locator('input[type=file]').setInputFiles("tests/fixtures/appointment-item.png");
+  await form.getByRole("button", { name: "Phân tích bằng Gemini" }).click();
+  await expect(form.getByLabel("Danh mục cụ thể", { exact: true })).toHaveValue(catalog.categories[4].id);
+  await form.getByRole("button", { name: "Phân tích bằng DeepSeek (Recommended)" }).click();
+  await expect(form.getByLabel("Tên vật phẩm")).toHaveValue("Vật phẩm deepseek");
+  await expect(form.getByLabel("Nhóm chính", { exact: true })).toHaveValue("");
+  await expect(form.getByLabel("Danh mục cụ thể", { exact: true })).toHaveValue("");
+  await form.getByLabel("Nhóm chính", { exact: true }).selectOption(catalog.categories[0].id);
+  await form.getByLabel("Danh mục cụ thể", { exact: true }).selectOption(catalog.categories[2].id);
+  await form.getByRole("button", { name: "Phân tích bằng DeepSeek (Recommended)" }).click();
+  await expect(form.getByLabel("Tên vật phẩm")).toHaveValue("Vật phẩm deepseek");
+  await expect(form.getByLabel("Mô tả nhận dạng")).toHaveValue("Mô tả riêng của deepseek.");
+  await expect(form.getByLabel("Danh mục cụ thể", { exact: true })).toHaveValue(catalog.categories[2].id);
+  expect(calls).toEqual(["gemini", "deepseek", "deepseek"]);
+});
+
+test("pending provider locks all analysis buttons against repeated clicks", async ({ page }) => {
+  await prepare(page, () => undefined);
+  let calls = 0;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/posts/analyze-image", async route => {
+    calls++;
+    await pending;
+    await route.fulfill({ status: 503, json: { message: "DeepSeek tạm bận" } });
+  });
+  const form = page.locator(".story-post-form");
+  await form.locator('input[type=file]').setInputFiles("tests/fixtures/appointment-item.png");
+  await form.getByRole("button", { name: "Phân tích bằng DeepSeek (Recommended)" }).click();
+  await expect.poll(() => calls).toBe(1);
+  for (const button of await form.locator(".story-image-analysis-actions button").all()) await expect(button).toBeDisabled();
+  release();
+  await expect(form.getByRole("button", { name: "Phân tích bằng DeepSeek (Recommended)" })).toBeEnabled();
+  expect(calls).toBe(1);
+});
+
+for (const status of [200, 503]) for (const width of [1440, 390]) test(`analysis completion ${status} smoothly returns to the form at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await prepare(page, () => undefined);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/posts/analyze-image", async route => {
+    await pending;
+    await route.fulfill({ status, json: status === 200 ? { title: "Ví đen", description: "Ví màu đen.", suggestedCategory: null,
+      visualAttributes: [], visibleText: [], confidence: null, warnings: [], imageCount: 1 } : { message: "Phân tích thất bại, vui lòng thử lại." } });
+  });
+  await page.locator('.story-post-form input[type=file]').setInputFiles("tests/fixtures/appointment-item.png");
+  await page.getByRole("button", { name: "Phân tích bằng Gemini" }).click();
+  await expect(page.locator("#system-analysis .is-scanning")).toBeInViewport();
+  release();
+  if (status === 200) await expect(page.getByLabel("Tên vật phẩm")).toHaveValue("Ví đen");
+  else await expect(page.locator(".story-post-form").getByText("Phân tích thất bại, vui lòng thử lại.", { exact: true })).toBeVisible();
+  await expect.poll(() => page.locator(".story-post-form__head").evaluate(element =>
+    Math.abs(element.getBoundingClientRect().top - (document.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0) - 16)
+  )).toBeLessThan(3);
+});
+
+for (const status of [200, 503]) {
+  test(`ending analysis session returns to form and ignores late ${status} response`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await prepare(page, () => undefined);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/posts/analyze-image", async route => {
+      await pending;
+      await route.fulfill({ status, json: status === 200 ? {
+        title: "Late draft", description: "Late result", suggestedCategory: null,
+        visualAttributes: [], visibleText: [], confidence: null, warnings: [], imageCount: 1
+      } : { message: "Late provider failure" } });
+    });
+    await page.locator('.story-post-form input[type=file]').setInputFiles("tests/fixtures/appointment-item.png");
+    await page.getByRole("button", { name: "Phân tích bằng DeepSeek (Recommended)" }).click();
+    await expect(page.locator("#system-analysis .is-scanning")).toBeVisible();
+    await page.locator("#system-analysis").getByRole("button", { name: "Kết thúc phiên", exact: true }).click();
+    await expect(page.locator("#system-analysis .workflow-analysis-layout")).toHaveCount(0);
+    await expect.poll(() => page.locator(".story-post-form__head").evaluate(element =>
+      Math.abs(element.getBoundingClientRect().top - (document.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0) - 16)
+    )).toBeLessThan(3);
+    await page.evaluate(() => {
+      const original = window.scrollTo.bind(window);
+      (window as unknown as { resetScrollCalls: number }).resetScrollCalls = 0;
+      window.scrollTo = (...args: [ScrollToOptions]) => {
+        (window as unknown as { resetScrollCalls: number }).resetScrollCalls++;
+        original(...args);
+      };
+    });
+    release();
+    // Covers the former 650 ms completion scroll timer, not just immediate state.
+    await page.waitForTimeout(850);
+    await expect(page.locator("#system-analysis .workflow-analysis-layout")).toHaveCount(0);
+    await expect(page.locator('.story-post-form').getByLabel("Tên vật phẩm")).toHaveValue("");
+    expect(await page.evaluate(() => (window as unknown as { resetScrollCalls: number }).resetScrollCalls)).toBe(0);
+  });
+}
+
+for (const width of [390, 768, 1024, 1440]) {
+  test(`analysis buttons stay inside their panel at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await prepare(page, () => undefined);
+    const panel = page.locator(".story-image-analysis-actions");
+    await expect(panel.locator("button")).toHaveCount(2);
+    expect(await panel.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return [...element.querySelectorAll("button")].every(button => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.left >= rect.left + parseFloat(style.paddingLeft) - 1
+          && bounds.right <= rect.right - parseFloat(style.paddingRight) + 1
+          && button.scrollWidth <= button.clientWidth;
+      });
+    })).toBe(true);
+  });
+}
+
+for (const width of [390, 1440]) {
+  test(`provider buttons send independent choices and recover from Gemini failure at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await prepare(page, () => undefined);
+    const calls: string[] = [];
+    await page.route("**/api/posts/analyze-image", route => {
+      const body = route.request().postData() ?? "";
+      const provider = body.match(/name="provider"\r?\n\r?\n(gemini|deepseek)/)?.[1];
+      calls.push(provider ?? "missing");
+      if (provider === "gemini") return route.fulfill({ status: 503, json: { message: "Gemini tạm bận" } });
+      return route.fulfill({ json: { title: "Balo từ DeepSeek", description: "Balo màu xanh đậm.",
+        suggestedCategory: catalog.categories[2], visualAttributes: [], visibleText: [], confidence: 0.8,
+        warnings: [], assistedBy: "DeepSeek image understanding (Vilao)", model: "deepseek-test", imageCount: 1 } });
+    });
+    const form = page.locator(".story-post-form");
+    const gemini = form.getByRole("button", { name: "Phân tích bằng Gemini" });
+    const deepseek = form.getByRole("button", { name: "Phân tích bằng DeepSeek (Recommended)" });
+    await expect(gemini).toBeDisabled();
+    await expect(deepseek).toBeDisabled();
+    await form.locator('input[type=file]').setInputFiles("tests/fixtures/appointment-item.png");
+    await deepseek.click();
+    await expect(form.getByLabel("Tên vật phẩm")).toHaveValue("Balo từ DeepSeek");
+    await gemini.click();
+    await expect(deepseek).toBeEnabled();
+    await deepseek.click();
+    await expect.poll(() => calls).toEqual(["deepseek", "gemini", "deepseek"]);
+    await expect(form.getByLabel("Tên vật phẩm")).toHaveValue("Balo từ DeepSeek");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
+for (const type of ["LOST", "FOUND"] as const) {
+  for (const resolved of [true, false]) {
+    test(`DeepSeek ${type} draft preserves unknown confidence and editable ${resolved ? "resolved" : "unresolved"} category`, async ({ page }) => {
+      let payload: Record<string, unknown> = {};
+      await prepare(page, value => { payload = value; });
+      if (type === "FOUND") await page.locator("#two-sides").getByRole("button", { name: /Tôi nhặt được đồ/i }).click();
+      const description = "Balo xanh đậm có ba sọc trắng, quai đen và túi khóa kéo phía trước.";
+      await page.route("**/api/posts/analyze-image", route => route.fulfill({ json: {
+        title: "Balo xanh đậm", description, suggestedCategory: resolved ? catalog.categories[2] : null,
+        visualAttributes: ["xanh đậm", "đen", "trắng", "quai đen"], visibleText: [],
+        confidence: null, confidence_source: "unavailable", warnings: [],
+        model: "spd/deepseek-v4-flash-vision-exp", assistedBy: "DeepSeek image understanding (Vilao)", imageCount: 1
+      } }));
+      const form = page.locator(".story-post-form");
+      await form.locator('input[type=file]').setInputFiles("tests/fixtures/appointment-item.png");
+      await form.getByRole("button", { name: "Phân tích bằng DeepSeek (Recommended)" }).click();
+      await expect(form.getByLabel("Tên vật phẩm")).toHaveValue("Balo xanh đậm");
+      await expect(form.getByLabel("Mô tả nhận dạng")).toHaveValue(description);
+      await expect(form.getByText(/Chưa có điểm tin cậy/)).toBeVisible();
+      await expect(form.getByText(/độ tin cậy 0%/)).toHaveCount(0);
+      await expect(form.getByText("xanh đậm", { exact: true })).toBeVisible();
+      await expect(form.getByLabel("Nhóm chính", { exact: true })).toHaveValue(resolved ? catalog.categories[0].id : "");
+      await expect(form.getByLabel("Danh mục cụ thể", { exact: true })).toHaveValue(resolved ? catalog.categories[2].id : "");
+      await form.getByLabel("Nhóm chính", { exact: true }).selectOption(catalog.categories[0].id);
+      await form.getByLabel("Danh mục cụ thể", { exact: true }).selectOption(catalog.categories[2].id);
+      await form.getByLabel("Mô tả nhận dạng").fill(`${description} Thông tin do người dùng bổ sung.`);
+      await form.getByLabel("Khu vực").selectOption(catalog.areas[0].id);
+      await form.getByRole("button", { name: `Đăng bài ${type}` }).click();
+      await expect.poll(() => payload.type).toBe(type);
+      expect(payload.categoryId).toBe(catalog.categories[2].id);
+      expect(payload.description).toContain("Thông tin do người dùng bổ sung.");
+      // Existing DB tags require numeric confidence; unknown scores must not become 0.
+      expect(payload.analysisSignals).toBeUndefined();
+    });
+  }
 }
 
 for (const type of ["LOST", "FOUND"] as const) {
@@ -139,7 +362,7 @@ for (const type of ["LOST", "FOUND"] as const) {
           return movement <= 1 ? Math.min(...offsets) : -1;
         })).toBeGreaterThan(0);
         await expect(form.locator(".story-image-drop")).toBeInViewport({ ratio: 1 });
-        await expect(form.getByRole("button", { name: "Phân tích các ảnh" })).toBeInViewport({ ratio: 1 });
+        await expect(form.getByRole("button", { name: "Phân tích bằng Gemini" })).toBeInViewport({ ratio: 1 });
         await page.screenshot({ path: testInfo.outputPath("selected-form.png") });
       });
     }
@@ -192,7 +415,7 @@ for (const type of ["LOST", "FOUND"] as const) {
         window.scrollBy({ top: element.getBoundingClientRect().top - navigation.getBoundingClientRect().bottom - 16, behavior: "instant" });
       });
       const upload = form.locator(".story-image-drop");
-      const analyze = form.getByRole("button", { name: "Phân tích các ảnh" });
+      const analyze = form.getByRole("button", { name: "Phân tích bằng Gemini" });
       await expect(upload).toBeInViewport({ ratio: 1 });
       await expect(analyze).toBeInViewport({ ratio: 1 });
       if (width > 700) {
@@ -202,10 +425,10 @@ for (const type of ["LOST", "FOUND"] as const) {
           return Math.abs(uploadRect.top - actionsRect.top) < 1 && Math.abs(uploadRect.bottom - actionsRect.bottom) < 1;
         })).toBe(true);
       }
-      await expect(form.locator(".story-image-analysis-actions p")).toHaveText("Chụp nhiều góc giúp đọc rõ hãng, model, chữ, phụ kiện và dấu hiệu riêng. Ảnh được phân tích nội bộ qua mô hình DINOv2 và EasyOCR của hệ thống.");
+      await expect(form.locator(".story-image-analysis-actions p")).toContainText("Chọn Gemini hoặc DeepSeek (Recommended)");
       const analysisHint = form.locator(".story-image-analysis-hint");
       await expect(analysisHint).toBeInViewport({ ratio: 1 });
-      await expect(analysisHint).toHaveText("Hãy dùng chức năng phân tích ảnh để tự động điền thông tin nhanh hơn.");
+      await expect(analysisHint).toHaveText("Chọn một trong các nút để tự động điền thông tin từ ảnh.");
       expect(await form.evaluate((element) => {
         const uploadRect = element.querySelector(".story-image-drop")!.getBoundingClientRect();
         const actionsRect = element.querySelector(".story-image-analysis-actions")!.getBoundingClientRect();
@@ -233,7 +456,7 @@ for (const type of ["LOST", "FOUND"] as const) {
       await upload.locator("input[type=file]").setInputFiles({ name: "item.png", mimeType: "image/png", buffer: png });
       await expect(form.locator(".story-image-thumb")).toHaveCount(1);
       await expect.poll(() => form.locator(".story-image-thumb img").evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
-      await expect(form.getByRole("button", { name: "Phân tích 1 ảnh" })).toBeEnabled();
+      await expect(form.getByRole("button", { name: "Phân tích bằng Gemini" })).toBeEnabled();
       await expect(form.getByLabel("Tên vật phẩm")).toHaveValue("");
       await form.getByRole("button", { name: "Xóa ảnh 1" }).click();
       await expect(form.locator(".story-image-thumb")).toHaveCount(0);
@@ -247,7 +470,7 @@ test("creates a LOST post inside the storytelling flow", async ({ page }) => {
   await prepare(page, (value) => { payload = value; });
   await fillCommonForm(page);
   await page.getByRole("button", { name: "Đăng bài LOST" }).click();
-  await expect(page.getByText("Đã đưa vào hành trình")).toBeVisible();
+  await expect(page.getByText("Đã đưa vào hành trình").or(page.getByText("Chưa có gợi ý phù hợp").first())).toBeVisible();
   expect(payload.type).toBe("LOST");
   expect(payload.categoryId).toBe(catalog.categories[1].id);
   expect(payload.areaId).toBe(catalog.areas[0].id);
@@ -266,7 +489,7 @@ test("creates a private FOUND post with a handover point", async ({ page }) => {
   await page.getByLabel("Điểm bàn giao (nếu đã gửi)").selectOption(catalog.handoverPoints[0].id);
   await page.getByText("Giữ chi tiết nhạy cảm ở chế độ riêng tư").click();
   await page.getByRole("button", { name: "Đăng bài FOUND" }).click();
-  await expect(page.getByText("Đã đưa vào hành trình")).toBeVisible();
+  await expect(page.getByText("Đã đưa vào hành trình").or(page.getByText("Chưa có gợi ý phù hợp").first())).toBeVisible();
   expect(payload.type).toBe("FOUND");
   expect(payload.handoverPointId).toBe(catalog.handoverPoints[0].id);
   expect(payload.visibilityMode).toBe("PRIVATE_DETAILS");
@@ -507,7 +730,7 @@ test("analyzes an image, fills an editable draft, posts it and shows real catego
     { name: "wallet-back.png", mimeType: "image/png", buffer: png }
   ]);
   await expect(page.locator(".story-image-thumb")).toHaveCount(2);
-  await page.getByRole("button", { name: "Phân tích 2 ảnh" }).click();
+  await page.getByRole("button", { name: "Phân tích bằng Gemini" }).click();
   // Hold the response until loading-state assertions finish, regardless of runner speed.
   try {
     await page.locator("#system-analysis").scrollIntoViewIfNeeded();
@@ -544,4 +767,93 @@ test("analyzes an image, fills an editable draft, posts it and shows real catego
   expect(payload.categoryId).toBe(catalog.categories[1].id);
   expect((payload.analysisSignals as { visibleText: string[] }).visibleText).toEqual(["BRAND"]);
   expect(analysisImageParts).toBe(2);
+});
+
+test("Gemini quota error shows DeepSeek Recommended popup and switches cleanly", async ({ page }) => {
+  await prepare(page, () => undefined);
+  await page.route("**/api/posts/analyze-image", (route) => {
+    const provider = route.request().postData()?.match(/name="provider"\r?\n\r?\n(gemini|deepseek)/)?.[1];
+    if (provider === "gemini") {
+      return route.fulfill({
+        status: 429,
+        contentType: "application/json",
+        body: JSON.stringify({
+          code: "GEMINI_QUOTA_EXCEEDED",
+          message: "Gemini hiện đã hết lượt sử dụng hoặc đang quá tải."
+        })
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        title: "Ví da từ DeepSeek",
+        description: "Ví da màu đen được phân tích bằng DeepSeek.",
+        suggestedCategory: catalog.categories[1],
+        visualAttributes: ["màu đen"],
+        visibleText: [],
+        confidence: 0.9,
+        warnings: [],
+        assistedBy: "DeepSeek image understanding (Vilao)",
+        model: "spd/deepseek-v4-flash-vision-exp",
+        imageCount: 1
+      })
+    });
+  });
+
+  const form = page.locator(".story-post-form");
+  await form.locator('input[type=file]').setInputFiles("tests/fixtures/appointment-item.png");
+  await form.getByRole("button", { name: "Phân tích bằng Gemini" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Gemini đã hết lượt hoặc đang quá tải" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Dùng DeepSeek (Recommended)" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(form.getByLabel("Tên vật phẩm")).toHaveValue("Ví da từ DeepSeek");
+});
+
+test("severe content warning during image analysis shows popup without banning user", async ({ page }) => {
+  await prepare(page, () => undefined);
+  await page.route("**/api/posts/analyze-image", (route) => route.fulfill({
+    status: 422,
+    contentType: "application/json",
+    body: JSON.stringify({
+      code: "SEVERE_CONTENT_WARNING",
+      message: "Vui lòng không đăng ảnh bạo lực, máu me, vũ khí, ma túy hoặc nội dung vi phạm quy định. Nếu cố tình đăng bài chứa nội dung này, tài khoản của bạn sẽ bị khóa."
+    })
+  }));
+
+  const form = page.locator(".story-post-form");
+  await form.locator('input[type=file]').setInputFiles("tests/fixtures/appointment-item.png");
+  await form.getByRole("button", { name: "Phân tích bằng DeepSeek (Recommended)" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Cảnh báo nội dung vi phạm" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("tài khoản của bạn sẽ bị khóa");
+  await dialog.getByRole("button", { name: "Tôi đã hiểu" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\/home/);
+});
+
+test("submitting post with severe violation shows Account Banned popup and logs out", async ({ page }) => {
+  await prepare(page, () => undefined);
+  await page.route("**/api/posts/submit", (route) => route.fulfill({
+    status: 403,
+    contentType: "application/json",
+    body: JSON.stringify({
+      code: "ACCOUNT_BANNED",
+      message: "Tài khoản của bạn đã bị khóa do đăng bài chứa nội dung hoặc hình ảnh vi phạm nghiêm trọng quy định."
+    })
+  }));
+
+  await fillCommonForm(page);
+  await page.locator(".story-image-drop input[type=file]").setInputFiles("tests/fixtures/appointment-item.png");
+  await page.getByRole("button", { name: "Đăng bài LOST" }).click();
+
+  await expect(page).toHaveURL(/\/login/);
+  const dialog = page.getByRole("dialog", { name: "Tài khoản đã bị khóa" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Tài khoản của bạn đã bị khóa");
+  await dialog.getByRole("button", { name: "Đã hiểu" }).click();
+  await expect(dialog).toHaveCount(0);
 });

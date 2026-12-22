@@ -43,3 +43,38 @@ test("PRIVATE_DETAILS applies only to FOUND posts", () => {
 test("normalizes Vietnamese search text without encoding-sensitive literals", () => {
   assert.equal(normalizeVietnameseText("Điện thoại đánh rơi"), "dien thoai danh roi");
 });
+
+test("post validates that lostFoundEndAt is after lostFoundAt", () => {
+  const now = Date.now();
+  // Valid range: 3 hours ago to 1 hour ago
+  const valid = createPostSchema.safeParse({
+    ...basePost,
+    type: "LOST",
+    lostFoundAt: new Date(now - 3 * 3600_000).toISOString(),
+    lostFoundEndAt: new Date(now - 1 * 3600_000).toISOString()
+  });
+  assert.equal(valid.success, true);
+
+  // Invalid range: end is before start
+  const invalid = createPostSchema.safeParse({
+    ...basePost,
+    type: "LOST",
+    lostFoundAt: new Date(now - 1 * 3600_000).toISOString(),
+    lostFoundEndAt: new Date(now - 3 * 3600_000).toISOString()
+  });
+  assert.equal(invalid.success, false);
+});
+
+test("post accepts transit locations for LOST item route", () => {
+  const result = createPostSchema.safeParse({
+    ...basePost,
+    type: "LOST",
+    areaId: undefined, // No single areaId, using transitLocations instead
+    transitLocations: [
+      { areaId: uuid, roomText: "Phòng 312", timeEstimateText: "7:00 - 8:30" },
+      { areaId: uuid, roomText: "Phòng 311", timeEstimateText: "8:45 - 9:45" },
+      { customLocation: "Căn tin", timeEstimateText: "9:50 - 10:30" }
+    ]
+  });
+  assert.equal(result.success, true);
+});

@@ -15,7 +15,9 @@ import { isAxiosError } from "axios";
 import { colors, radii, spacing } from "@/constants/theme";
 import { SecureImage } from "@/components/secure-image";
 import {
+  getApiErrorCode,
   getApiErrorMessage,
+  getApiErrorStatus,
   postService,
   type ImageAnalysisProvider,
   type ImageAnalysisResult,
@@ -84,7 +86,7 @@ export function PostFormMediaPicker({
 }: PostFormMediaPickerProps) {
   const [sourceModalVisible, setSourceModalVisible] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [activeProvider, setActiveProvider] = useState<ImageAnalysisProvider>("deepseek");
+  const [activeProvider, setActiveProvider] = useState<"gemini" | "deepseek">("gemini");
   const [analysisStepIndex, setAnalysisStepIndex] = useState(0);
   const [aiResult, setAiResult] = useState<ImageAnalysisResult | null>(initialAiResult);
   const [prevInitialAiResult, setPrevInitialAiResult] = useState(initialAiResult);
@@ -524,6 +526,21 @@ export function PostFormMediaPicker({
       </View>
 
       {/* Helper text under grid */}
+      {(["gemini", "deepseek"] as const).map(provider => <Pressable
+        key={provider} accessibilityRole="button"
+        accessibilityLabel={provider === "gemini" ? "Phân tích bằng Gemini" : "Phân tích bằng DeepSeek (Recommended)"}
+        disabled={disabled || isAnalyzing || images.length === 0}
+        onPress={() => void handleAnalyzeImages(provider)}
+        style={[styles.reAnalyzeBtn, { marginTop: 8, opacity: disabled || isAnalyzing || images.length === 0 ? 0.5 : 1 }]}
+      >
+        <Text style={styles.reAnalyzeBtnText}>
+          {isAnalyzing && activeProvider === provider
+            ? `Đang phân tích bằng ${provider === "gemini" ? "Gemini" : "DeepSeek"}`
+            : provider === "gemini"
+              ? "Phân tích bằng Gemini"
+              : "Phân tích bằng DeepSeek (Recommended)"}
+        </Text>
+      </Pressable>)}
       <Text style={styles.instructionNote}>
         Mẹo: Chọn góc chụp sáng rõ, bao quát toàn bộ đồ vật và các chi tiết đặc biệt (logo, tem, số hiệu, vết xước) để AI nhận dạng chính xác nhất.
       </Text>

@@ -12,6 +12,7 @@ import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/prom
 import { id } from "../../../shared/infrastructure/security.js";
 
 import type {
+  CandidateTransitLocation,
   MatchCandidate,
   MatchExplanation,
   MatchTier,
@@ -35,6 +36,7 @@ interface MatchCandidateRow extends RowDataPacket {
   room_text: string | null;
   custom_location: string | null;
   lost_found_at: Date | string | null;
+  lost_found_end_at: Date | string | null;
   image_tag_text: string | null;
   ocr_tag_text: string | null;
   image_embedding?: unknown;
@@ -119,7 +121,16 @@ function parseEmbedding(value: unknown): number[] | null {
   return null;
 }
 
-function mapCandidate(row: MatchCandidateRow): MatchCandidate {
+interface CandidateTransitRow extends RowDataPacket {
+  post_id: string;
+  area_id: string | null;
+  building_id: string | null;
+  room_text: string | null;
+  custom_location: string | null;
+  time_estimate_text: string | null;
+}
+
+function mapCandidate(row: MatchCandidateRow, transitLocations: CandidateTransitLocation[] = []): MatchCandidate {
   return {
     id: row.id,
     userId: row.user_id,
@@ -138,6 +149,8 @@ function mapCandidate(row: MatchCandidateRow): MatchCandidate {
     roomText: row.room_text,
     customLocation: row.custom_location,
     lostFoundAt: iso(row.lost_found_at),
+    lostFoundEndAt: iso(row.lost_found_end_at),
+    transitLocations,
     imageEmbedding: parseEmbedding(row.image_embedding)
   };
 }
@@ -183,7 +196,7 @@ const candidateSelect = `SELECT
   p.title_normalized, p.description_normalized, p.category_id,
   c.name AS category_name,
   c.parent_id AS parent_category_id, p.area_id, p.building_id,
-  p.room_text, p.custom_location, p.lost_found_at,
+  p.room_text, p.custom_location, p.lost_found_at, p.lost_found_end_at,
   p.image_embedding,
   tags.image_tag_text, tags.ocr_tag_text
 FROM posts p
@@ -236,6 +249,30 @@ async function upsertResult(connection: PoolConnection | TransactionContext, sou
 
 export function createMatchingRepository(pool: SqlExecutor, withTransaction: SqlTransactionRunner) {
 
+  async function loadCandidateTransitLocations(postIds: string[]) {
+    if (!postIds.length) return new Map<string, CandidateTransitLocation[]>();
+    const placeholders = postIds.map(() => "?").join(", ");
+    const [rows] = await pool.execute<CandidateTransitRow[]>(
+      `SELECT post_id, area_id, building_id, room_text, custom_location, time_estimate_text
+       FROM post_transit_locations
+       WHERE post_id IN (${placeholders})
+       ORDER BY post_id, sort_order`,
+      postIds
+    );
+    const byPost = new Map<string, CandidateTransitLocation[]>();
+    for (const row of rows) {
+      const loc: CandidateTransitLocation = {
+        areaId: row.area_id,
+        buildingId: row.building_id,
+        roomText: row.room_text,
+        customLocation: row.custom_location,
+        timeEstimateText: row.time_estimate_text
+      };
+      byPost.set(row.post_id, [...(byPost.get(row.post_id) ?? []), loc]);
+    }
+    return byPost;
+  }
+
   const matchingRepository = {
     async getConfigNumber(key: string, fallback: number) {
       const [rows] = await pool.execute<ConfigRow[]>(
@@ -253,7 +290,9 @@ export function createMatchingRepository(pool: SqlExecutor, withTransaction: Sql
        LIMIT 1`,
         [postId]
       );
-      return rows[0] ? mapCandidate(rows[0]) : null;
+      if (!rows[0]) return null;
+      const transits = await loadCandidateTransitLocations([postId]);
+      return mapCandidate(rows[0], transits.get(postId) ?? []);
     },
 
     async listOppositeCandidates(source: MatchCandidate, candidateLimit: number, candidateWindowDays: number) {
@@ -269,6 +308,11 @@ export function createMatchingRepository(pool: SqlExecutor, withTransaction: Sql
          AND (
            p.category_id = ? OR c.parent_id = ? OR p.area_id = ? OR p.building_id = ?
            OR (p.lost_found_at IS NOT NULL AND ? IS NOT NULL AND ABS(DATEDIFF(p.lost_found_at, ?)) <= ?)
+           OR EXISTS (
+             SELECT 1 FROM post_transit_locations ptl
+             WHERE (ptl.post_id = p.id AND (ptl.building_id = ? OR ptl.area_id = ?))
+                OR (ptl.post_id = ? AND (ptl.building_id = p.building_id OR ptl.area_id = p.area_id))
+           )
          )
          AND (
            (p.lost_found_at IS NOT NULL AND ? IS NOT NULL AND ABS(DATEDIFF(p.lost_found_at, ?)) <= ?)
@@ -285,12 +329,14 @@ export function createMatchingRepository(pool: SqlExecutor, withTransaction: Sql
           oppositeType, source.id,
           source.categoryId, source.parentCategoryId, source.areaId, source.buildingId,
           source.lostFoundAt, source.lostFoundAt, windowDays,
+          source.buildingId, source.areaId, source.id,
           source.lostFoundAt, source.lostFoundAt, windowDays, windowDays,
           source.categoryId, source.parentCategoryId, source.buildingId,
           source.lostFoundAt
         ]
       );
-      return rows.map(mapCandidate);
+      const transits = await loadCandidateTransitLocations(rows.map((row) => row.id));
+      return rows.map((row) => mapCandidate(row, transits.get(row.id) ?? []));
     },
 
     async persistForSource(source: MatchCandidate, matches: ScoredMatch[], job?: MatchingRefreshJob) {

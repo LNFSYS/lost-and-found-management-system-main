@@ -2,6 +2,14 @@ import { normalizeVietnameseText } from "../../../shared/domain/text.js";
 
 export type MatchTier = "WEAK" | "SUGGESTION" | "NOTIFY" | "HIGH_CONFIDENCE";
 
+export interface CandidateTransitLocation {
+  areaId: string | null;
+  buildingId: string | null;
+  roomText: string | null;
+  customLocation: string | null;
+  timeEstimateText?: string | null;
+}
+
 export interface MatchCandidate {
   id: string;
   userId: string;
@@ -20,6 +28,8 @@ export interface MatchCandidate {
   roomText: string | null;
   customLocation: string | null;
   lostFoundAt: string | null;
+  lostFoundEndAt?: string | null;
+  transitLocations?: CandidateTransitLocation[];
   imageEmbedding?: number[] | null;
 }
 
@@ -247,24 +257,123 @@ function sameNormalizedValue(left: string | null, right: string | null) {
   return Boolean(left && right && normalizeVietnameseText(left) === normalizeVietnameseText(right));
 }
 
-function locationSimilarity(left: MatchCandidate, right: MatchCandidate) {
+interface SingleLocation {
+  areaId: string | null;
+  buildingId: string | null;
+  roomText: string | null;
+  customLocation: string | null;
+  isTransit?: boolean;
+}
+
+function singleLocationSimilarity(left: SingleLocation, right: SingleLocation) {
   if (sameNormalizedValue(left.roomText, right.roomText)) {
-    return { score: 1, reason: `Trùng vị trí chi tiết: ${left.roomText}` };
+    const isTransit = left.isTransit || right.isTransit;
+    return {
+      score: 1,
+      reason: isTransit ? `Trùng khớp địa điểm trong lộ trình: ${left.roomText}` : `Trùng vị trí chi tiết: ${left.roomText}`
+    };
   }
   if (sameNormalizedValue(left.customLocation, right.customLocation)) {
-    return { score: 0.9, reason: `Trùng mô tả vị trí: ${left.customLocation}` };
+    const isTransit = left.isTransit || right.isTransit;
+    return {
+      score: 0.9,
+      reason: isTransit ? `Trùng mô tả vị trí trong lộ trình: ${left.customLocation}` : `Trùng mô tả vị trí: ${left.customLocation}`
+    };
   }
-  if (left.buildingId && left.buildingId === right.buildingId) return { score: 0.75, reason: "Cùng tòa nhà" };
-  if (left.areaId && left.areaId === right.areaId) return { score: 0.45, reason: "Cùng khu vực campus" };
+  if (left.buildingId && left.buildingId === right.buildingId) {
+    const isTransit = left.isTransit || right.isTransit;
+    return {
+      score: 0.75,
+      reason: isTransit ? "Cùng tòa nhà trong lộ trình di chuyển" : "Cùng tòa nhà"
+    };
+  }
+  if (left.areaId && left.areaId === right.areaId) {
+    const isTransit = left.isTransit || right.isTransit;
+    return {
+      score: 0.45,
+      reason: isTransit ? "Cùng khu vực campus trong lộ trình di chuyển" : "Cùng khu vực campus"
+    };
+  }
   return { score: 0, reason: "Chưa tìm thấy điểm chung về vị trí" };
 }
 
+function extractLocations(candidate: MatchCandidate): SingleLocation[] {
+  const result: SingleLocation[] = [];
+  if (candidate.areaId || candidate.buildingId || candidate.roomText || candidate.customLocation) {
+    result.push({
+      areaId: candidate.areaId,
+      buildingId: candidate.buildingId,
+      roomText: candidate.roomText,
+      customLocation: candidate.customLocation,
+      isTransit: false
+    });
+  }
+  if (candidate.transitLocations && candidate.transitLocations.length > 0) {
+    for (const t of candidate.transitLocations) {
+      if (t.areaId || t.buildingId || t.roomText || t.customLocation) {
+        result.push({
+          areaId: t.areaId,
+          buildingId: t.buildingId,
+          roomText: t.roomText,
+          customLocation: t.customLocation,
+          isTransit: true
+        });
+      }
+    }
+  }
+  return result;
+}
+
+function locationSimilarity(left: MatchCandidate, right: MatchCandidate) {
+  const leftLocations = extractLocations(left);
+  const rightLocations = extractLocations(right);
+  if (!leftLocations.length || !rightLocations.length) {
+    return { score: 0, reason: "Chưa tìm thấy điểm chung về vị trí" };
+  }
+
+  let bestResult = { score: 0, reason: "Chưa tìm thấy điểm chung về vị trí" };
+  for (const l of leftLocations) {
+    for (const r of rightLocations) {
+      const match = singleLocationSimilarity(l, r);
+      if (match.score > bestResult.score) {
+        bestResult = match;
+        if (bestResult.score === 1) break;
+      }
+    }
+    if (bestResult.score === 1) break;
+  }
+  return bestResult;
+}
+
+function parseCandidateTimeRange(candidate: MatchCandidate): { start: number; end: number } | null {
+  if (!candidate.lostFoundAt) return null;
+  const start = Date.parse(candidate.lostFoundAt);
+  if (!Number.isFinite(start)) return null;
+  let end = start;
+  if (candidate.lostFoundEndAt) {
+    const parsedEnd = Date.parse(candidate.lostFoundEndAt);
+    if (Number.isFinite(parsedEnd) && parsedEnd >= start) {
+      end = parsedEnd;
+    }
+  }
+  return { start, end };
+}
+
 function temporalSimilarity(left: MatchCandidate, right: MatchCandidate) {
-  if (!left.lostFoundAt || !right.lostFoundAt) return { score: 0, daysDiff: null as number | null };
-  const leftTime = Date.parse(left.lostFoundAt);
-  const rightTime = Date.parse(right.lostFoundAt);
-  if (!Number.isFinite(leftTime) || !Number.isFinite(rightTime)) return { score: 0, daysDiff: null as number | null };
-  const daysDiff = Math.abs(leftTime - rightTime) / 86_400_000;
+  const leftRange = parseCandidateTimeRange(left);
+  const rightRange = parseCandidateTimeRange(right);
+  if (!leftRange || !rightRange) return { score: 0, daysDiff: null as number | null };
+
+  const overlaps = leftRange.start <= rightRange.end && rightRange.start <= leftRange.end;
+  if (overlaps) {
+    return { score: 1, daysDiff: 0 };
+  }
+
+  const diffMs = leftRange.start > rightRange.end
+    ? leftRange.start - rightRange.end
+    : rightRange.start - leftRange.end;
+  const daysDiff = diffMs / 86_400_000;
+
   if (daysDiff <= 1) return { score: 1, daysDiff };
   if (daysDiff <= 3) return { score: 0.85, daysDiff };
   if (daysDiff <= 7) return { score: 0.65, daysDiff };
