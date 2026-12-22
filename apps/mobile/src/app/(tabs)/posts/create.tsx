@@ -34,6 +34,13 @@ import {
   CampusLocationPicker,
   type CampusLocationPickerErrors,
 } from "@/components/campus-location-picker";
+import {
+  LostRouteLocationsPicker,
+  createEmptyTransitStop,
+  formatTransitTimeRange,
+  parseTimeEstimateToRange,
+  type TransitStopDraft,
+} from "@/components/lost-route-locations-picker";
 import { IncidentDateTimePicker } from "@/components/incident-datetime-picker";
 import {
   VisibilityModeToggle,
@@ -90,6 +97,10 @@ export default function CreateOrEditPostScreen() {
       ? contactInfoInput
       : (!isEdit && user ? (user.phoneNumber || user.email || "") : "");
   const [incidentDate, setIncidentDate] = useState<Date>(new Date());
+  const [incidentEndDate, setIncidentEndDate] = useState<Date>(new Date());
+  const [timeMode, setTimeMode] = useState<"exact" | "range">("exact");
+  const [locationMode, setLocationMode] = useState<"single" | "route">("single");
+  const [transitStops, setTransitStops] = useState<TransitStopDraft[]>([]);
   const [visibilityMode, setVisibilityMode] = useState<VisibilityMode>("PUBLIC");
   const [images, setImages] = useState<MobileImageFile[]>([]);
   const [initialMediaIds, setInitialMediaIds] = useState<string[]>([]);
@@ -107,6 +118,8 @@ export default function CreateOrEditPostScreen() {
     title?: string;
     categoryId?: string;
     location?: string;
+    route?: string;
+    timeRange?: string;
     contactInfo?: string;
   }>({});
 
@@ -161,7 +174,39 @@ export default function CreateOrEditPostScreen() {
           setCustomLocation(data.location?.customLocation || "");
           setSelectedHandoverPointId(data.handoverPoint?.id || null);
           setContactInfo(data.contactInfo || "");
-          setIncidentDate(data.lostFoundAt ? new Date(data.lostFoundAt) : new Date());
+          const startAt = data.lostFoundAt ? new Date(data.lostFoundAt) : new Date();
+          setIncidentDate(startAt);
+          if (data.type === "LOST" && data.lostFoundEndAt) {
+            setTimeMode("range");
+            setIncidentEndDate(new Date(data.lostFoundEndAt));
+          } else {
+            setTimeMode("exact");
+            setIncidentEndDate(startAt);
+          }
+
+          if (data.type === "LOST" && data.transitLocations && data.transitLocations.length > 0) {
+            const sortedStops = [...data.transitLocations].sort(
+              (a, b) => a.sortOrder - b.sortOrder
+            );
+            setLocationMode("route");
+            setTransitStops(
+              sortedStops.map((loc) => {
+                const parsedTime = parseTimeEstimateToRange(loc.timeEstimateText);
+                return createEmptyTransitStop({
+                  areaId: loc.area?.id || null,
+                  buildingId: loc.building?.id || null,
+                  roomText: loc.roomText || "",
+                  customLocation: loc.customLocation || "",
+                  startTime: parsedTime.startTime,
+                  endTime: parsedTime.endTime,
+                  timeEstimateText: parsedTime.timeEstimateText,
+                });
+              })
+            );
+          } else {
+            setLocationMode("single");
+            setTransitStops([]);
+          }
           setVisibilityMode(data.visibilityMode || "PUBLIC");
 
           if (data.media && data.media.length > 0) {
@@ -365,11 +410,13 @@ export default function CreateOrEditPostScreen() {
   // Validation
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {};
+    const isLostRoute = postType === "LOST" && locationMode === "route";
+    const isLostTimeRange = postType === "LOST" && timeMode === "range";
 
     if (!title.trim()) {
       newErrors.title = "Tiêu đề không được để trống";
-    } else if (title.trim().length < 3) {
-      newErrors.title = "Tiêu đề cần ít nhất 3 ký tự";
+    } else if (title.trim().length < 5) {
+      newErrors.title = "Tiêu đề cần ít nhất 5 ký tự";
     }
 
     if (!selectedCategoryId) {
@@ -380,10 +427,25 @@ export default function CreateOrEditPostScreen() {
       if (!selectedHandoverPointId && !selectedAreaId && !customLocation.trim()) {
         newErrors.location = "Vui lòng chọn điểm bàn giao hoặc khu vực nhặt được";
       }
+    } else if (isLostRoute) {
+      const hasValidStop =
+        transitStops.length > 0 &&
+        transitStops.every((stop) =>
+          Boolean(stop.areaId || stop.roomText.trim() || stop.customLocation.trim())
+        );
+      if (!hasValidStop) {
+        newErrors.route =
+          "Mỗi chặng cần chọn khu vực hoặc nhập phòng / vị trí khác";
+      }
     } else {
       if (!selectedAreaId && !customLocation.trim()) {
         newErrors.location = "Vui lòng chọn khu vực hoặc mô tả vị trí thất lạc";
       }
+    }
+
+    if (isLostTimeRange && incidentEndDate.getTime() < incidentDate.getTime()) {
+      newErrors.timeRange =
+        "Thời điểm kết thúc phải sau hoặc bằng thời điểm bắt đầu";
     }
 
     if (!contactInfo.trim()) {
@@ -414,6 +476,32 @@ export default function CreateOrEditPostScreen() {
 
     try {
       let targetPostId = editPostId;
+      const isLostRoute = postType === "LOST" && locationMode === "route" && transitStops.length > 0;
+      const isLostTimeRange = postType === "LOST" && timeMode === "range";
+      const firstStop = transitStops[0];
+      const transitPayload = isLostRoute
+        ? transitStops.map((stop) => ({
+            areaId: stop.areaId || null,
+            buildingId: stop.buildingId || null,
+            roomText: stop.roomText.trim() || null,
+            customLocation: stop.customLocation.trim() || null,
+            timeEstimateText:
+              formatTransitTimeRange(
+                stop.startTime,
+                stop.endTime,
+                stop.timeEstimateText.trim()
+              ) || null,
+          }))
+        : undefined;
+
+      const resolvedAreaId = isLostRoute ? (firstStop?.areaId || null) : selectedAreaId;
+      const resolvedBuildingId = isLostRoute ? (firstStop?.buildingId || null) : selectedBuildingId;
+      const resolvedRoomText = isLostRoute
+        ? (firstStop?.roomText.trim() || null)
+        : (roomText.trim() || null);
+      const resolvedCustomLocation = isLostRoute
+        ? (firstStop?.customLocation.trim() || null)
+        : (customLocation.trim() || null);
 
       const newImages = images.filter((img) => !img.id);
       let failedUploadCount = 0;
@@ -424,12 +512,14 @@ export default function CreateOrEditPostScreen() {
           title: title.trim(),
           description: description.trim(),
           categoryId: selectedCategoryId!,
-          areaId: selectedAreaId,
-          buildingId: selectedBuildingId,
-          roomText: roomText.trim() || null,
-          customLocation: customLocation.trim() || null,
+          areaId: resolvedAreaId,
+          buildingId: resolvedBuildingId,
+          roomText: resolvedRoomText,
+          customLocation: resolvedCustomLocation,
           contactInfo: contactInfo.trim(),
           lostFoundAt: incidentDate.toISOString(),
+          lostFoundEndAt: isLostTimeRange ? incidentEndDate.toISOString() : null,
+          transitLocations: postType === "LOST" ? (transitPayload ?? []) : undefined,
           handoverPointId: postType === "FOUND" ? selectedHandoverPointId : null,
           visibilityMode,
         };
@@ -470,12 +560,14 @@ export default function CreateOrEditPostScreen() {
           title: title.trim(),
           description: description.trim(),
           categoryId: selectedCategoryId!,
-          areaId: selectedAreaId,
-          buildingId: selectedBuildingId,
-          roomText: roomText.trim() || null,
-          customLocation: customLocation.trim() || null,
+          areaId: resolvedAreaId,
+          buildingId: resolvedBuildingId,
+          roomText: resolvedRoomText,
+          customLocation: resolvedCustomLocation,
+          transitLocations: transitPayload,
           contactInfo: contactInfo.trim(),
           lostFoundAt: incidentDate.toISOString(),
+          lostFoundEndAt: isLostTimeRange ? incidentEndDate.toISOString() : null,
           handoverPointId: postType === "FOUND" ? selectedHandoverPointId : null,
           visibilityMode,
           analysisSignals: analysisSignals || undefined,
@@ -804,7 +896,137 @@ export default function CreateOrEditPostScreen() {
             </View>
           </View>
 
-          {/* Section 4: Location & Handover Point */}
+          {/* Section 4: Incident Time */}
+          <View style={styles.sectionCard}>
+            <View style={styles.sectionHeaderRow}>
+              <View style={styles.sectionHeaderLeft}>
+                <MaterialCommunityIcons
+                  name="clock-time-four-outline"
+                  size={20}
+                  color={colors.primary}
+                />
+                <Text style={styles.sectionTitle}>Thời gian sự việc</Text>
+              </View>
+            </View>
+
+            {postType === "LOST" ? (
+              <View style={styles.modeSwitchGroup}>
+                <Text style={styles.modeSwitchLabel}>Hình thức khai báo thời gian</Text>
+                <View style={styles.modeSwitchRow}>
+                  <Pressable
+                    disabled={isSubmitting}
+                    onPress={() => {
+                      setTimeMode("exact");
+                      setFormErrors((prev) => ({ ...prev, timeRange: undefined }));
+                    }}
+                    style={[
+                      styles.modeSwitchBtn,
+                      timeMode === "exact" && styles.modeSwitchBtnActive,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <MaterialCommunityIcons
+                      name="clock-outline"
+                      size={16}
+                      color={timeMode === "exact" ? colors.primary : colors.muted}
+                    />
+                    <Text
+                      style={[
+                        styles.modeSwitchText,
+                        timeMode === "exact" && styles.modeSwitchTextActive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      Mốc cụ thể
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    disabled={isSubmitting}
+                    onPress={() => {
+                      setTimeMode("range");
+                      setFormErrors((prev) => ({ ...prev, timeRange: undefined }));
+                      if (
+                        !isEdit &&
+                        Math.abs(incidentEndDate.getTime() - incidentDate.getTime()) < 60_000
+                      ) {
+                        const now = new Date();
+                        setIncidentEndDate(now);
+                        setIncidentDate(new Date(now.getTime() - 3 * 3600_000));
+                      }
+                    }}
+                    style={[
+                      styles.modeSwitchBtn,
+                      timeMode === "range" && styles.modeSwitchBtnActive,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <MaterialCommunityIcons
+                      name="calendar-range"
+                      size={16}
+                      color={timeMode === "range" ? colors.primary : colors.muted}
+                    />
+                    <Text
+                      style={[
+                        styles.modeSwitchText,
+                        timeMode === "range" && styles.modeSwitchTextActive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      Khoảng thời gian
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
+
+            {postType === "LOST" && timeMode === "range" ? (
+              <View style={styles.timeRangePickersWrap}>
+                <IncidentDateTimePicker
+                  value={incidentDate}
+                  onChange={(nextStart) => {
+                    setIncidentDate(nextStart);
+                    if (formErrors.timeRange) {
+                      setFormErrors((prev) => ({ ...prev, timeRange: undefined }));
+                    }
+                  }}
+                  mode="datetime"
+                  label="Từ thời điểm"
+                  helperText="Mốc bắt đầu khoảng thời gian nghi ngờ bị mất"
+                  maximumDate={incidentEndDate}
+                  disabled={isSubmitting}
+                />
+                <IncidentDateTimePicker
+                  value={incidentEndDate}
+                  onChange={(nextEnd) => {
+                    setIncidentEndDate(nextEnd);
+                    if (formErrors.timeRange) {
+                      setFormErrors((prev) => ({ ...prev, timeRange: undefined }));
+                    }
+                  }}
+                  mode="datetime"
+                  label="Đến thời điểm"
+                  helperText="Mốc kết thúc khoảng thời gian nghi ngờ bị mất"
+                  minimumDate={incidentDate}
+                  maximumDate={new Date()}
+                  error={formErrors.timeRange}
+                  disabled={isSubmitting}
+                />
+              </View>
+            ) : (
+              <IncidentDateTimePicker
+                value={incidentDate}
+                onChange={setIncidentDate}
+                mode="datetime"
+                label={postType === "LOST" ? "Thời gian làm mất" : "Thời gian nhặt được"}
+                helperText="Ước tính thời gian xảy ra sự việc để hỗ trợ bộ lọc và đối soát ghép đôi"
+                maximumDate={new Date()}
+                disabled={isSubmitting}
+              />
+            )}
+          </View>
+
+          {/* Section 5: Location & Handover Point */}
           <View style={styles.sectionCard}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionHeaderLeft}>
@@ -813,9 +1035,102 @@ export default function CreateOrEditPostScreen() {
                   size={20}
                   color={colors.primary}
                 />
-                <Text style={styles.sectionTitle}>Vị trí & Điểm bàn giao</Text>
+                <Text style={styles.sectionTitle}>
+                  {postType === "LOST" ? "Vị trí & Liên hệ" : "Vị trí & Điểm bàn giao"}
+                </Text>
               </View>
             </View>
+
+            {postType === "LOST" ? (
+              <View style={styles.modeSwitchGroup}>
+                <Text style={styles.modeSwitchLabel}>Hình thức khai báo địa điểm</Text>
+                <View style={styles.modeSwitchRow}>
+                  <Pressable
+                    disabled={isSubmitting}
+                    onPress={() => {
+                      setLocationMode("single");
+                      setFormErrors((prev) => ({ ...prev, route: undefined, location: undefined }));
+                    }}
+                    style={[
+                      styles.modeSwitchBtn,
+                      locationMode === "single" && styles.modeSwitchBtnActive,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <MaterialCommunityIcons
+                      name="map-marker-outline"
+                      size={16}
+                      color={locationMode === "single" ? colors.primary : colors.muted}
+                    />
+                    <Text
+                      style={[
+                        styles.modeSwitchText,
+                        locationMode === "single" && styles.modeSwitchTextActive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      Một địa điểm
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    disabled={isSubmitting}
+                    onPress={() => {
+                      setLocationMode("route");
+                      setFormErrors((prev) => ({ ...prev, route: undefined, location: undefined }));
+                      if (transitStops.length === 0) {
+                        setTransitStops([
+                          createEmptyTransitStop({
+                            areaId: selectedAreaId,
+                            buildingId: selectedBuildingId,
+                            roomText,
+                            customLocation,
+                          }),
+                        ]);
+                      }
+                    }}
+                    style={[
+                      styles.modeSwitchBtn,
+                      locationMode === "route" && styles.modeSwitchBtnActive,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <MaterialCommunityIcons
+                      name="routes"
+                      size={16}
+                      color={locationMode === "route" ? colors.primary : colors.muted}
+                    />
+                    <Text
+                      style={[
+                        styles.modeSwitchText,
+                        locationMode === "route" && styles.modeSwitchTextActive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      Nhiều chặng
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
+
+            {postType === "LOST" && locationMode === "route" ? (
+              <View style={styles.routeSectionWrap}>
+                <LostRouteLocationsPicker
+                  areas={catalog?.areas || []}
+                  buildings={catalog?.buildings || []}
+                  stops={transitStops}
+                  onChangeStops={(nextStops) => {
+                    setTransitStops(nextStops);
+                    if (formErrors.route) {
+                      setFormErrors((prev) => ({ ...prev, route: undefined }));
+                    }
+                  }}
+                  disabled={isSubmitting}
+                  error={formErrors.route}
+                />
+              </View>
+            ) : null}
 
             <CampusLocationPicker
               postType={postType}
@@ -855,31 +1170,10 @@ export default function CreateOrEditPostScreen() {
                   setFormErrors((prev) => ({ ...prev, contactInfo: undefined }));
                 }
               }}
+              hideHeader
+              hideLocationFields={postType === "LOST" && locationMode === "route"}
               disabled={isSubmitting}
               errors={locationPickerErrors}
-            />
-          </View>
-
-          {/* Section 5: Incident Time */}
-          <View style={styles.sectionCard}>
-            <View style={styles.sectionHeaderRow}>
-              <View style={styles.sectionHeaderLeft}>
-                <MaterialCommunityIcons
-                  name="clock-time-four-outline"
-                  size={20}
-                  color={colors.primary}
-                />
-                <Text style={styles.sectionTitle}>Thời gian sự việc</Text>
-              </View>
-            </View>
-
-            <IncidentDateTimePicker
-              value={incidentDate}
-              onChange={setIncidentDate}
-              mode="datetime"
-              label={postType === "LOST" ? "Thời gian làm mất" : "Thời gian nhặt được"}
-              helperText="Ước tính thời gian xảy ra sự việc để hỗ trợ bộ lọc và đối soát ghép đôi"
-              maximumDate={new Date()}
             />
           </View>
 
@@ -1060,6 +1354,52 @@ const styles = StyleSheet.create({
     color: colors.muted,
     lineHeight: 18,
     marginBottom: spacing.md,
+  },
+  modeSwitchGroup: {
+    gap: 6,
+    marginTop: spacing.xs,
+    marginBottom: spacing.md,
+  },
+  modeSwitchLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.muted,
+  },
+  modeSwitchRow: {
+    flexDirection: "row",
+    gap: spacing.sm,
+  },
+  modeSwitchBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 10,
+    borderRadius: radii.control,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceMuted,
+  },
+  modeSwitchBtnActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  modeSwitchText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.muted,
+  },
+  modeSwitchTextActive: {
+    color: colors.primary,
+    fontWeight: "700",
+  },
+  routeSectionWrap: {
+    marginBottom: spacing.md,
+  },
+  timeRangePickersWrap: {
+    gap: spacing.md,
   },
   editModeNote: {
     flexDirection: "row",

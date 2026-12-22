@@ -338,6 +338,24 @@ export interface MatchSummary {
   lastCalculatedAt: string | null;
 }
 
+export interface PostTransitLocation {
+  id: string;
+  area: { id: string; name: string | null } | null;
+  building: { id: string; name: string | null } | null;
+  roomText: string | null;
+  customLocation: string | null;
+  timeEstimateText: string | null;
+  sortOrder: number;
+}
+
+export interface TransitLocationInput {
+  areaId?: string | null;
+  buildingId?: string | null;
+  roomText?: string | null;
+  customLocation?: string | null;
+  timeEstimateText?: string | null;
+}
+
 export interface PostSummary {
   id: string;
   type: "LOST" | "FOUND";
@@ -356,15 +374,7 @@ export interface PostSummary {
   handoverPoint: { id: string; name: string | null; address: string | null } | null;
   lostFoundAt: string | null;
   lostFoundEndAt?: string | null;
-  transitLocations?: Array<{
-    id: string;
-    area: { id: string; name: string | null } | null;
-    building: { id: string; name: string | null } | null;
-    roomText: string | null;
-    customLocation: string | null;
-    timeEstimateText: string | null;
-    sortOrder: number;
-  }>;
+  transitLocations?: PostTransitLocation[];
   owner: { id: string; fullName: string };
   media: { id: string; url: string; mediaKind: "ITEM" | "EVIDENCE"; isAiGenerated?: boolean }[];
   canEdit: boolean;
@@ -442,13 +452,7 @@ export interface CreatePostPayload {
   contactInfo: string;
   lostFoundAt: string;
   lostFoundEndAt?: string | null;
-  transitLocations?: Array<{
-    areaId?: string | null;
-    buildingId?: string | null;
-    roomText?: string | null;
-    customLocation?: string | null;
-    timeEstimateText?: string | null;
-  }>;
+  transitLocations?: TransitLocationInput[];
   handoverPointId?: string | null;
   visibilityMode?: "PUBLIC" | "PRIVATE_DETAILS";
   analysisSignals?: {
@@ -469,17 +473,13 @@ export interface UpdatePostPayload {
   contactInfo?: string;
   lostFoundAt?: string;
   lostFoundEndAt?: string | null;
-  transitLocations?: Array<{
-    areaId?: string | null;
-    buildingId?: string | null;
-    roomText?: string | null;
-    customLocation?: string | null;
-    timeEstimateText?: string | null;
-  }>;
+  transitLocations?: TransitLocationInput[];
   handoverPointId?: string | null;
   visibilityMode?: "PUBLIC" | "PRIVATE_DETAILS";
   status?: "OPEN" | "CLOSED" | "RESOLVED";
 }
+
+export type ImageAnalysisProvider = "gemini" | "deepseek";
 
 export interface ImageAnalysisResult {
   title: string;
@@ -1124,14 +1124,26 @@ export const postService = {
     api.patch<PostSummary>(`/posts/${postId}`, payload).then((res) => res.data),
   deletePost: (postId: string): Promise<void> =>
     api.delete<void>(`/posts/${postId}`).then((res) => res.data),
-  analyzePostImage: async (type: "LOST" | "FOUND", files: MobileImageFile[], provider?: "gemini" | "deepseek"): Promise<ImageAnalysisResult> => {
+  analyzePostImage: async (
+    type: "LOST" | "FOUND",
+    files: MobileImageFile[],
+    provider?: ImageAnalysisProvider,
+    signal?: AbortSignal
+  ): Promise<ImageAnalysisResult> => {
     const formData = new FormData();
     formData.append("type", type);
-    if (provider) formData.append("provider", provider);
+    if (provider) {
+      formData.append("provider", provider);
+    }
     for (const file of files) {
       await appendFileToFormData(formData, "files", file);
     }
-    return api.post<ImageAnalysisResult>("/posts/analyze-image", formData).then((res) => res.data);
+    return api
+      .post<ImageAnalysisResult>("/posts/analyze-image", formData, {
+        timeout: 45_000,
+        signal,
+      })
+      .then((res) => res.data);
   },
   uploadPostMedia: async (postId: string, file: MobileImageFile, mediaKind: "ITEM" | "EVIDENCE" = "ITEM"): Promise<{ id: string; url: string }> => {
     const formData = new FormData();
